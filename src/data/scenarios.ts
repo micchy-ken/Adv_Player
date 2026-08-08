@@ -45,6 +45,14 @@ import PopAlienKamuUrl from '../assets/images/kimo_alien_kamu_1782367685256.jpg'
 import PopAlienMuniUrl from '../assets/images/kimo_alien_muni_1782367700181.jpg';
 import PopAliensTogetherUrl from '../assets/images/kimo_aliens_pair_1782367716150.jpg';
 
+import AnimeMineBgUrl from '../assets/images/anime_mine_background_1784271457445.jpg';
+import MaruoUrl from '../assets/images/anime_maruo_construction_1784271472923.jpg';
+import MaruoAfterUrl from '../assets/images/anime_maruo_after_handsome_1784271485663.jpg';
+import AnimeDetectiveShojiUrl from '../assets/images/anime_detective_shoji_1784274378913.jpg';
+import AnimeMedievalVillageBgUrl from '../assets/images/anime_medieval_village_bg_1784763737965.jpg';
+import AnimeWizardJeanUrl from '../assets/images/anime_wizard_jean_1784763752830.jpg';
+import AnimeBoyIssueUrl from '../assets/images/anime_boy_issue_1784763761662.jpg';
+
 import CastleTownEmptyUrl from '../assets/images/castle_town_empty_1782344247711.jpg';
 import FantasyGreatswordUrl from '../assets/images/fantasy_greatsword_1782344266255.jpg';
 import AnimeHorizonBgUrl from '../assets/images/anime_horizon_background_1782368496132.jpg';
@@ -74,34 +82,6 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
         avatarUrl: HumanFemaleSilhouetteUrl,
         color: "#f43f5e", // rose-500
         position: "right"
-      },
-      "亜紀": {
-        key: "亜紀",
-        displayName: "亜紀",
-        avatarUrl: AnimeAkiUrl,
-        color: "#d97706",
-        position: "left"
-      },
-      "アザラシ": {
-        key: "アザラシ",
-        displayName: "アザラシ",
-        avatarUrl: AnimeAzarashiUrl,
-        color: "#2563eb",
-        position: "right"
-      },
-      "葉子": {
-        key: "葉子",
-        displayName: "葉子",
-        avatarUrl: AnimeYokoUrl,
-        color: "#475569",
-        position: "left"
-      },
-      "不良ABC": {
-        key: "不良ABC",
-        displayName: "不良ABC",
-        avatarUrl: AnimeDelinquentTrioUrl,
-        color: "#dc2626",
-        position: "center"
       }
     },
     scenes: {
@@ -338,6 +318,72 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
       "標準": AnimeHouseGardenBgUrl,
       "庭": AnimeHouseGardenBgUrl
     }
+  },
+  "攻装騎獣ドラゴンユンボ": {
+    id: "攻装騎獣ドラゴンユンボ",
+    themeColor: "amber",
+    characters: {
+      "丸雄": {
+        key: "丸雄",
+        displayName: "丸雄",
+        avatarUrl: MaruoUrl,
+        color: "#d97706",
+        position: "left"
+      },
+      "丸雄アフター": {
+        key: "丸雄アフター",
+        displayName: "丸雄アフター",
+        avatarUrl: MaruoAfterUrl,
+        color: "#2563eb",
+        position: "right"
+      }
+    },
+    scenes: {
+      "標準": AnimeMineBgUrl,
+      "鉱山": AnimeMineBgUrl
+    }
+  },
+  "皇帝陛下のラノベ作家": {
+    id: "皇帝陛下のラノベ作家",
+    themeColor: "slate",
+    characters: {
+      "東海林肇": {
+        key: "東海林肇",
+        displayName: "東海林肇",
+        avatarUrl: AnimeDetectiveShojiUrl,
+        color: "#64748b",
+        position: "left"
+      }
+    },
+    scenes: {
+      "標準": CastleTownEmptyUrl,
+      "街中": CastleTownEmptyUrl
+    }
+  },
+  "黒い森の魔法使い": {
+    id: "黒い森の魔法使い",
+    themeColor: "indigo",
+    characters: {
+      "ジーン": {
+        key: "ジーン",
+        displayName: "ジーン",
+        avatarUrl: AnimeWizardJeanUrl,
+        color: "#6d28d9", // violet-700
+        position: "left"
+      },
+      "イシュー": {
+        key: "イシュー",
+        displayName: "イシュー",
+        avatarUrl: AnimeBoyIssueUrl,
+        color: "#38bdf8", // sky-400
+        position: "right"
+      }
+    },
+    scenes: {
+      "標準": AnimeMedievalVillageBgUrl,
+      "中世の田舎町": AnimeMedievalVillageBgUrl,
+      "黒い森": AnimeMedievalForestBgUrl
+    }
   }
 };
 
@@ -569,6 +615,35 @@ export const DEFAULT_BLOGS: BlogItem[] = [
 次に、汎用アセットについて。
 シナリオ「汎用」を指定すると、このように汎用的な背景やキャラクターを使えるわ。
 細かい指定なしで、単純なシルエットを使いたいときに便利ね。
+
+【おわり】`
+  },
+  {
+    id: "sample-8",
+    title: "黒い森の魔法使い（ジーンとイシュー）",
+    category: "サンプル",
+    description: "",
+    content: `【タイトル】
+黒い森の魔法使い
+
+【黒い森の魔法使い】
+【シーン】中世の田舎町
+【登場人物】ジーン、イシュー
+
+イシュー: ジーン様！見てください、街はこんなに賑やかですよ！
+
+ジーン: ……うるさいな。人混みは嫌いだと言ったはずだ、イシュー。
+
+イシュー: でも、森の中にずっと引きこもってたら身体に毒ですよ。たまにはお買い物もしないと！
+
+ジーン: ふん……。とっとと用事を済ませて森へ帰るぞ。
+
+【シーン】黒い森
+イシュー: ええーっ、もう帰ってきちゃったんですか！？
+
+ジーン: ここが一番落ち着く。……ほら、お前も座れ。
+
+イシュー: もう、ジーン様ったら！
 
 【おわり】`
   }
