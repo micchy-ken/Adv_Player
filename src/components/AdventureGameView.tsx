@@ -725,23 +725,42 @@ export default function AdventureGameView({
     
     const isLandscape = windowSize.width > windowSize.height;
     const isMobile = windowSize.width < 640;
+    const isLargeScreen = !isMobile && (isLandscape || windowSize.width >= 768);
 
-    let widthPx = 256; // default max width
-    let alignY: 'center' | 'bottom' = 'bottom';
+    let widthPx = 280; // default max width
+    let alignY: 'center' | 'bottom' = 'center';
 
-    if (isLandscape && !isMobile) {
-      alignY = total <= 2 ? 'center' : 'bottom';
-      if (total === 1) { leftPercent = 50; widthPx = 300; }
-      else if (total === 2) { leftPercent = index === 0 ? 30 : 70; widthPx = 300; }
-      else if (total === 3 || total === 4) {
-        leftPercent = 15 + index * (70 / (total - 1));
-        widthPx = 270;
+    if (isLargeScreen) {
+      // Large screens: Always center vertically regardless of character count!
+      alignY = 'center';
+
+      if (total === 1) {
+        leftPercent = 50;
+        widthPx = 320;
+        topPx = 0;
+      } else if (total === 2) {
+        leftPercent = index === 0 ? 25 : 75;
+        widthPx = 310;
+        topPx = 0;
+      } else if (total === 3) {
+        // Spread 3 characters across left, center, right
+        leftPercent = index === 0 ? 15 : index === 1 ? 50 : 85;
+        widthPx = 285;
+        topPx = 0;
+      } else if (total === 4) {
+        // Spread 4 characters evenly across large screen
+        leftPercent = index === 0 ? 10 : index === 1 ? 36.6 : index === 2 ? 63.3 : 90;
+        widthPx = 260;
+        topPx = 0;
       } else {
-        leftPercent = 12 + index * 25.3;
-        widthPx = 220;
+        // 5 or more characters
+        const step = 82 / (total - 1);
+        leftPercent = 9 + index * step;
+        widthPx = Math.max(160, 240 - (total - 4) * 20);
+        topPx = 0;
       }
     } else {
-      // Portrait / Mobile - Use center alignment for robust grid placement
+      // Portrait / Mobile - Use center alignment with stacked or grid positioning
       alignY = 'center';
       
       if (total === 1) { 
@@ -776,20 +795,19 @@ export default function AdventureGameView({
 
     // Apply strict stageSize boundaries for adaptive scaling
     if (stageSize.width > 0 && stageSize.height > 0) {
-       let maxCharHeight = stageSize.height * 0.95; // don't fill 100% exactly
+       let maxCharHeight = stageSize.height * 0.92; // leave breathing room
        let expectedHeight = widthPx * 1.3333; // 4/3 ratio
        
        if (expectedHeight > maxCharHeight) {
-          // height is smaller than illustration, scale down to fit height
           expectedHeight = maxCharHeight;
           widthPx = expectedHeight * 0.75;
        }
 
-       if (isLandscape || !isMobile) {
-          // If horizontal row doesn't fit, scale down up to 70%
+       if (isLargeScreen) {
+          // If horizontal row doesn't fit, scale down up to 60%
           const requiredWidth = widthPx * total * 1.05;
           if (requiredWidth > stageSize.width) {
-             const scaleRate = Math.max(0.7, stageSize.width / requiredWidth);
+             const scaleRate = Math.max(0.6, stageSize.width / requiredWidth);
              widthPx *= scaleRate;
           }
        } else {
@@ -815,7 +833,7 @@ export default function AdventureGameView({
     }
 
     // Cap width to sensible max limits
-    widthPx = Math.min(widthPx, isMobile ? 320 : 400);
+    widthPx = Math.min(widthPx, isMobile ? 320 : 420);
 
     return {
       left: `${leftPercent}%`,
@@ -1179,7 +1197,7 @@ export default function AdventureGameView({
         </header>
 
         {/* Stage: Character Area */}
-        <main ref={mainRef} className="relative z-10 flex-1 w-full max-w-5xl mx-auto select-none min-h-[140px] sm:min-h-[220px]">
+        <main ref={mainRef} className="relative z-10 flex-1 w-full max-w-[1400px] px-2 sm:px-4 mx-auto select-none min-h-[140px] sm:min-h-[220px]">
           {/* Absolute Wrapper to hold all responsive characters */}
           <div className="absolute inset-x-0 bottom-0 top-0 overflow-visible pointer-events-none">
             <AnimatePresence>
