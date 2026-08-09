@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { ParsedScenario, ScenarioConfig, DialogueItem, CharacterConfig } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
 import { Play, RotateCcw, Volume2, VolumeX, X, ChevronRight, CornerDownLeft, Eye, MessageSquare, FastForward, Gamepad2 } from 'lucide-react';
+import { OptimizedImage } from './OptimizedImage';
 
 interface AdventureGameViewProps {
   scenario: ParsedScenario;
@@ -982,9 +983,10 @@ export default function AdventureGameView({
         {/* Avatar frame */}
         {charConfig.avatarUrl ? (
           <div style={{ width: resolvedWidthPx }} className="relative rounded-xl sm:rounded-2xl overflow-hidden border-2 sm:border-4 border-zinc-900 bg-zinc-800 aspect-[3/4]">
-            <img
+            <OptimizedImage
               src={charConfig.avatarUrl}
               alt={charConfig.displayName}
+              optimizeOptions={{ maxWidth: 512, maxHeight: 768, quality: 0.85 }}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-top"
             />
@@ -1099,17 +1101,22 @@ export default function AdventureGameView({
               style={{ backgroundColor: currentSceneState.solidColor }}
             />
           ) : currentSceneState.bgUrl ? (
-            <motion.img
+            <motion.div
               key={currentSceneState.bgUrl}
-              src={currentSceneState.bgUrl}
-              alt="Adventure Game Background"
-              referrerPolicy="no-referrer"
               initial={{ scale: 1.15, filter: 'blur(4px)', opacity: 0 }}
               animate={{ scale: 1, filter: 'blur(0px)', opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 1.0 }}
-              className="w-full h-full object-cover select-none pointer-events-none absolute inset-0 z-0"
-            />
+              className="w-full h-full absolute inset-0 z-0 overflow-hidden"
+            >
+              <OptimizedImage
+                src={currentSceneState.bgUrl}
+                alt="Adventure Game Background"
+                optimizeOptions={{ maxWidth: 1280, maxHeight: 800, quality: 0.85 }}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover select-none pointer-events-none"
+              />
+            </motion.div>
           ) : null}
         </AnimatePresence>
 
@@ -1214,9 +1221,10 @@ export default function AdventureGameView({
                       className="absolute top-1/2 left-1/2 z-50 pointer-events-none flex flex-col items-center drop-shadow-[0_20px_40px_rgba(0,0,0,0.8)]"
                     >
                       <div className="bg-black/20 p-2 sm:p-4 rounded-3xl backdrop-blur-sm border border-white/10">
-                        <img 
+                        <OptimizedImage 
                           src={itemConfig.imageUrl} 
                           alt={itemConfig.name}
+                          optimizeOptions={{ maxWidth: 512, maxHeight: 512, quality: 0.85 }}
                           className="max-h-[50vh] max-w-[80vw] object-contain rounded-2xl border-2 border-white/20"
                         />
                       </div>

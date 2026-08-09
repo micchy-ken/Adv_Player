@@ -110,7 +110,7 @@ const extractTextFromHtml = (htmlContent: string) => {
 
 export default function App() {
   const [blogs, setBlogs] = useLocalStorage<BlogItem[]>('adventure-blogs', DEFAULT_BLOGS);
-  const scenarios = DEFAULT_SCENARIOS;
+  const [scenarios, setScenarios] = useLocalStorage<Record<string, ScenarioConfig>>('adventure-scenarios-config', DEFAULT_SCENARIOS);
   const [selectedBlogId, setSelectedBlogId] = useState<string>(DEFAULT_BLOGS[0]?.id || '');
   const [activeTab, setActiveTab] = useState<'editor' | 'scenarios' | 'integration'>('editor');
   const [copiedText, setCopiedText] = useState(false);
@@ -900,6 +900,7 @@ export default function App() {
         {activeTab === 'scenarios' && (
           <ScenarioManager
             scenarios={scenarios}
+            onUpdateScenarios={setScenarios}
           />
         )}
 
