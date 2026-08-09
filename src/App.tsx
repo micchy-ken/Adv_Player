@@ -11,7 +11,7 @@ import ScenarioManager from './components/ScenarioManager';
 import AdventureGameView from './components/AdventureGameView';
 import { parseBlogContent, extractEntryLinks } from './utils/parser';
 import { useLocalStorage } from './hooks/useLocalStorage';
-import { BookOpen, Sliders, Play, Github, Gamepad2, Info, Share2, Copy, Check, Blocks, Link, RotateCcw } from 'lucide-react';
+import { BookOpen, Sliders, Play, Github, Gamepad2, Info, Share2, Copy, Check, Blocks, Link, RotateCcw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 
 const extractTextFromHtml = (htmlContent: string) => {
@@ -118,10 +118,64 @@ export default function App() {
   
   // Game state: when populated, shows the adventure game popup overlay over the whole screen
   const [activePlayScenario, setActivePlayScenario] = useState<ParsedScenario | null>(null);
+  const [lastPlayedScenario, setLastPlayedScenario] = useState<ParsedScenario | null>(null);
   const [isLoadingUrl, setIsLoadingUrl] = useState(false);
   const [urlFetchError, setUrlFetchError] = useState<string | null>(null);
   const [fetchLogs, setFetchLogs] = useState<string[]>([]);
   const [showDebugLogs, setShowDebugLogs] = useState<boolean>(false);
+  const [showReferrerEndScreen, setShowReferrerEndScreen] = useState<boolean>(false);
+
+  // Referrer / external parameter access detection:
+  // When accessed via a referrer, query params (?url=, ?auto=1, etc.), or inside an iframe,
+  // we conceal the main editor/builder UI and run in direct player mode.
+  const [isReferrerMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const searchParams = new URLSearchParams(window.location.search);
+    const hasParams = searchParams.has('url') || 
+                      searchParams.has('blog_url') || 
+                      searchParams.has('auto') || 
+                      searchParams.has('content') || 
+                      searchParams.has('blog_content') ||
+                      searchParams.has('ref') ||
+                      searchParams.has('utm_source');
+    
+    const inIframe = window.self !== window.top;
+
+    const referrer = document.referrer;
+    let hasExternalReferrer = false;
+    if (referrer) {
+      try {
+        const refUrl = new URL(referrer);
+        if (refUrl.hostname !== window.location.hostname && 
+            !refUrl.hostname.includes('localhost') && 
+            !refUrl.hostname.includes('127.0.0.1')) {
+          hasExternalReferrer = true;
+        }
+      } catch (e) {
+        hasExternalReferrer = true;
+      }
+    }
+
+    return hasParams || hasExternalReferrer || inIframe;
+  });
+
+  const startPlayingScenario = (parsed: ParsedScenario) => {
+    setActivePlayScenario(parsed);
+    setLastPlayedScenario(parsed);
+    setShowReferrerEndScreen(false);
+  };
+
+  const handleClosePlayer = () => {
+    setActivePlayScenario(null);
+    if (isReferrerMode) {
+      try {
+        window.close();
+      } catch (e) {
+        console.warn("window.close() prevented by browser security:", e);
+      }
+      setShowReferrerEndScreen(true);
+    }
+  };
 
   const addLog = (msg: string) => {
     const timestamp = new Date().toLocaleTimeString('ja-JP', { hour12: false });
@@ -198,7 +252,7 @@ export default function App() {
       
       if (parsed && parsed.length > 0) {
         addLog(`[${sourceName}] 大成功!!! ${parsed.length}つのシナリオを検出し、パースに成功しました。ゲームを起動します！`);
-        setActivePlayScenario(parsed[0]);
+        startPlayingScenario(parsed[0]);
         setIsLoadingUrl(false);
         return true;
       } else {
@@ -364,7 +418,7 @@ export default function App() {
           if (decodedContent) {
             const parsed = parseBlogContent(decodedContent);
             if (parsed && parsed.length > 0) {
-              setActivePlayScenario(parsed[0]);
+              startPlayingScenario(parsed[0]);
               setIsLoadingUrl(false);
               return;
             } else {
@@ -419,7 +473,7 @@ export default function App() {
         if ((action === 'play-scenario' || action === 'load-blog') && typeof targetContent === 'string') {
           const parsed = parseBlogContent(targetContent);
           if (parsed && parsed.length > 0) {
-            setActivePlayScenario(parsed[0]);
+            startPlayingScenario(parsed[0]);
           }
         }
       }
@@ -475,7 +529,7 @@ export default function App() {
 
   // Play a specific extracted scenario
   const handlePlayScenario = (parsed: ParsedScenario) => {
-    setActivePlayScenario(parsed);
+    startPlayingScenario(parsed);
   };
 
   // Find configuration for active scenario with fuzzy matching & translation fallback support
@@ -559,6 +613,187 @@ export default function App() {
     setCopiedText(true);
     setTimeout(() => setCopiedText(false), 2000);
   };
+
+  // --- REFERRER MODE RETURN BLOCK ---
+  // If accessed from a referrer, external query params, or inside an iframe,
+  // conceal the main editor/builder UI entirely and render only the player / end screen.
+  if (isReferrerMode) {
+    return (
+      <div className="min-h-screen bg-zinc-950 text-white flex flex-col items-center justify-center font-sans selection:bg-emerald-500 selection:text-white relative overflow-hidden" id="app-root-referrer-mode">
+        {/* Full-Screen Conversation Game View */}
+        <AnimatePresence>
+          {activePlayScenario && (
+            <AdventureGameView
+              scenario={activePlayScenario}
+              config={resolvedConfig}
+              allConfigs={DEFAULT_SCENARIOS}
+              onClose={handleClosePlayer}
+              onContinue={(nextUrl) => {
+                 setActivePlayScenario(null);
+                 setShowReferrerEndScreen(false);
+                 setIntegrationBlogUrl(nextUrl);
+                 fetchScenarioFromUrl(nextUrl);
+              }}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Loading Overlay */}
+        <AnimatePresence>
+          {isLoadingUrl && !urlFetchError && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/90 backdrop-blur-md px-4"
+            >
+              <div className="bg-zinc-900 p-8 rounded-3xl shadow-2xl flex flex-col items-center gap-5 max-w-sm w-full text-center border border-zinc-800 animate-fade-in">
+                <div className="relative flex items-center justify-center">
+                  <div className="w-16 h-16 border-4 border-emerald-950 border-t-emerald-500 rounded-full animate-spin"></div>
+                  <Gamepad2 className="w-6 h-6 text-emerald-400 absolute animate-pulse" />
+                </div>
+                <div className="space-y-2">
+                  <p className="text-base font-black text-white tracking-tight">シナリオを読み込んでいます...</p>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    外部ブログの記事から会話劇プログラムを抽出しています。しばらくお待ちください。
+                  </p>
+                </div>
+                <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden relative">
+                  <div className="absolute top-0 bottom-0 left-0 bg-emerald-500 rounded-full animate-progress-bar w-[60%]"></div>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Error & Diagnostic Log Overlay */}
+        <AnimatePresence>
+          {urlFetchError && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/95 backdrop-blur-md px-4 overflow-y-auto py-8"
+            >
+              <div className="bg-zinc-900 p-6 md:p-8 rounded-3xl shadow-2xl flex flex-col items-center gap-5 max-w-xl w-full text-center border border-red-900/50 my-auto">
+                <div className="w-12 h-12 rounded-full bg-red-950 text-red-400 flex items-center justify-center shrink-0 border border-red-800/50">
+                  <Info className="w-6 h-6 stroke-[2.5]" />
+                </div>
+                
+                <div className="space-y-1.5">
+                  <p className="text-lg font-black text-red-400 tracking-tight">シナリオの取得に失敗しました</p>
+                  <p className="text-xs text-zinc-300 leading-relaxed text-left bg-red-950/30 p-3.5 rounded-xl border border-red-900/40 font-medium">
+                    {urlFetchError}
+                  </p>
+                </div>
+
+                {fetchLogs.length > 0 && (
+                  <div className="w-full mt-2 text-left bg-black border border-zinc-800 rounded-xl p-3.5 space-y-2 shadow-inner">
+                    <div className="flex items-center justify-between pb-1 border-b border-zinc-800 text-[10px] font-bold text-zinc-500 uppercase tracking-wider">
+                      <span>障害解析デバッグログ</span>
+                      <span className="text-red-500 font-mono">FAILED</span>
+                    </div>
+                    <div className="font-mono text-[10.5px] max-h-40 overflow-y-auto space-y-1 pr-1 text-zinc-400 select-text leading-normal scrollbar-thin scrollbar-thumb-zinc-800">
+                      {fetchLogs.map((log, index) => {
+                        let cls = "text-zinc-400";
+                        if (log.includes('成功') || log.includes('Succeeded') || log.includes('大成功')) cls = "text-emerald-400 font-semibold";
+                        if (log.includes('失敗') || log.includes('failed') || log.includes('Error') || log.includes('警告') || log.includes('エラー')) cls = "text-red-400 font-semibold";
+                        return (
+                          <div key={index} className={`whitespace-pre-wrap break-all ${cls}`}>
+                            {log}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex gap-3 w-full mt-2">
+                  <button
+                    onClick={() => {
+                      setUrlFetchError(null);
+                      setIsLoadingUrl(false);
+                      handleClosePlayer();
+                    }}
+                    className="flex-1 py-3 bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer"
+                  >
+                    閉じる
+                  </button>
+                  <button
+                    onClick={() => {
+                      setUrlFetchError(null);
+                      fetchScenarioFromUrl(integrationBlogUrl);
+                    }}
+                    className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition-all cursor-pointer inline-flex items-center justify-center gap-1"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>再試行する</span>
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Referrer End Screen (when player closes or finishes) */}
+        {(showReferrerEndScreen || (!activePlayScenario && !isLoadingUrl && !urlFetchError)) && (
+          <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-zinc-950 text-white p-6 text-center select-none animate-fade-in">
+            <div className="w-full max-w-sm bg-zinc-900/90 border border-zinc-800 rounded-3xl p-8 shadow-2xl space-y-6">
+              <div className="w-16 h-16 bg-emerald-500/10 border border-emerald-500/20 rounded-full flex items-center justify-center mx-auto text-emerald-400 shadow-inner">
+                <Gamepad2 className="w-8 h-8" />
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-[10px] text-emerald-400 tracking-widest font-black uppercase block animate-pulse">
+                  Playback Ended
+                </span>
+                <h2 className="text-xl sm:text-2xl font-black text-white tracking-wide">
+                  ご視聴ありがとうございました
+                </h2>
+                <p className="text-xs text-zinc-400 leading-relaxed pt-1">
+                  会話劇の再生が終了しました。<br />
+                  この画面を閉じてブログにお戻りください。
+                </p>
+              </div>
+
+              <div className="space-y-3 pt-2">
+                <button
+                  onClick={() => {
+                    try {
+                      window.close();
+                    } catch (e) {}
+                  }}
+                  className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition-all shadow-lg shadow-emerald-950/50 cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+                >
+                  <X className="w-4 h-4" />
+                  <span>画面を閉じる</span>
+                </button>
+
+                {lastPlayedScenario && (
+                  <button
+                    onClick={() => {
+                      setShowReferrerEndScreen(false);
+                      setActivePlayScenario(lastPlayedScenario);
+                    }}
+                    className="w-full py-3 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold text-xs rounded-xl transition-all border border-zinc-700 cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>もう一度再生する</span>
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[10px] text-zinc-500 font-mono pt-1">
+                ※ 自動で閉じない場合は、ブラウザのタブを閉じてください。
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // --- DIRECT ACCESS MODE RETURN BLOCK ---
 
   return (
     <div className="min-h-screen bg-zinc-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white" id="app-root">
@@ -915,7 +1150,7 @@ export default function App() {
             scenario={activePlayScenario}
             config={resolvedConfig}
             allConfigs={DEFAULT_SCENARIOS}
-            onClose={() => setActivePlayScenario(null)}
+            onClose={handleClosePlayer}
             onContinue={(nextUrl) => {
                setActivePlayScenario(null);
                setIntegrationBlogUrl(nextUrl);
