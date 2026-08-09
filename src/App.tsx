@@ -126,37 +126,44 @@ export default function App() {
   const [showReferrerEndScreen, setShowReferrerEndScreen] = useState<boolean>(false);
 
   // Referrer / external parameter access detection:
-  // When accessed via a referrer, query params (?url=, ?auto=1, etc.), or inside an iframe,
+  // When accessed via an external blog referrer or query params (?url=, ?auto=1, etc.),
   // we conceal the main editor/builder UI and run in direct player mode.
+  // AI Studio preview iframe and direct development access display the main UI.
   const [isReferrerMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const searchParams = new URLSearchParams(window.location.search);
-    const hasParams = searchParams.has('url') || 
-                      searchParams.has('blog_url') || 
-                      searchParams.has('auto') || 
-                      searchParams.has('content') || 
-                      searchParams.has('blog_content') ||
-                      searchParams.has('ref') ||
-                      searchParams.has('utm_source');
+    const hasPlayerParams = searchParams.has('url') || 
+                            searchParams.has('blog_url') || 
+                            searchParams.has('auto') || 
+                            searchParams.has('content') || 
+                            searchParams.has('blog_content');
     
-    const inIframe = window.self !== window.top;
+    if (hasPlayerParams) return true;
 
     const referrer = document.referrer;
-    let hasExternalReferrer = false;
     if (referrer) {
       try {
         const refUrl = new URL(referrer);
-        if (refUrl.hostname !== window.location.hostname && 
-            !refUrl.hostname.includes('localhost') && 
-            !refUrl.hostname.includes('127.0.0.1')) {
-          hasExternalReferrer = true;
+        const host = refUrl.hostname.toLowerCase();
+        const currentHost = window.location.hostname.toLowerCase();
+
+        const isInternalOrDev = 
+          host === currentHost ||
+          host.includes('localhost') ||
+          host.includes('127.0.0.1') ||
+          host.includes('run.app') ||
+          host.includes('google.com') ||
+          host.includes('ai.studio');
+
+        if (!isInternalOrDev) {
+          return true;
         }
       } catch (e) {
-        hasExternalReferrer = true;
+        // Invalid URL format in referrer
       }
     }
 
-    return hasParams || hasExternalReferrer || inIframe;
+    return false;
   });
 
   const startPlayingScenario = (parsed: ParsedScenario) => {
