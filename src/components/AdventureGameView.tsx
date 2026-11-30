@@ -144,8 +144,29 @@ export default function AdventureGameView({
   const mainRef = useRef<HTMLDivElement>(null);
   const audioSynth = useMemo(() => new RetroAudioSynth(), []);
 
-  // Backlog logs previous dialogue strings
-  const [backlog, setBacklog] = useState<{ speakerName?: string; text: string; color?: string }[]>([]);
+  // Backlog logs previous dialogue strings (deduplicated by stepKey)
+  const [backlog, setBacklog] = useState<{ stepKey: string; speakerName?: string; text: string; color?: string }[]>([]);
+
+  const appendToBacklog = useCallback(
+    (stepKey: string, speakerName: string | undefined, text: string, color: string | undefined) => {
+      if (!text) return;
+      setBacklog(prev => {
+        if (prev.some(entry => entry.stepKey === stepKey)) {
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            stepKey,
+            speakerName,
+            text,
+            color,
+          },
+        ];
+      });
+    },
+    []
+  );
 
   // Dynamically populated up to 4 characters from scenario configurations or dialogues
   const [windowSize, setWindowSize] = useState({
@@ -155,8 +176,7 @@ export default function AdventureGameView({
   
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
 
-  // Flat narrator splitting states
-  const [currentSegments, setCurrentSegments] = useState<string[]>([]);
+  // Segment pagination state
   const [segmentIndex, setSegmentIndex] = useState(0);
 
   // Resize listener
@@ -368,27 +388,16 @@ export default function AdventureGameView({
     return resolved;
   }, [scenario, config, currentIndex, findCharacterConfig]);
 
-  // Handle auto-splitting long/multi-line narrator plain text into click-to-advance chunks
+  // Derive segments synchronously from currentStep so effect never observes stale text from previous step
+  const currentSegments = useMemo(() => {
+    if (!currentStep) return [];
+    if (currentStep.type === 'click-wait') return ['（クリックして次に進む）'];
+    return [currentStep.text || ''];
+  }, [currentStep]);
+
   useEffect(() => {
-    if (!currentStep) {
-      setCurrentSegments([]);
-      setSegmentIndex(0);
-      return;
-    }
-
-    if (currentStep.type === 'click-wait') {
-      setCurrentSegments(['（クリックして次に進む）']);
-      setSegmentIndex(0);
-      return;
-    }
-
-    const isNarrator = !currentStep.speaker;
-    const text = currentStep.text || '';
-
-    // No longer artificially splitting text. Let CSS handle natural wrapping and explicit newlines.
-    setCurrentSegments([text]);
     setSegmentIndex(0);
-  }, [currentIndex, currentStep]);
+  }, [currentIndex]);
 
   // Close on ESC during start gate
   useEffect(() => {
@@ -438,7 +447,7 @@ export default function AdventureGameView({
 
   // Trigger typed content update on step and segment changes
   useEffect(() => {
-    if (!isStarted) return;
+    if (!isStarted || isEnded) return;
 
     if (typewriterTimer.current) {
       clearInterval(typewriterTimer.current);
@@ -463,13 +472,13 @@ export default function AdventureGameView({
         // OR auto advance after 2 seconds if autoplay is on.
         setTypedText(`【 ${currentStep.sceneTitle} 】\n\n（クリックして次に進む）`);
         if (isSkip) {
-          timer = setTimeout(() => handleNext(), 350);
+          timer = setTimeout(() => handleNextRef.current(), 350);
         } else if (isAutoplay) {
-          timer = setTimeout(() => handleNext(), 2000);
+          timer = setTimeout(() => handleNextRef.current(), 2000);
         }
       } else {
         // Instant visual transition, auto-advance immediately.
-        timer = setTimeout(() => handleNext(), 50);
+        timer = setTimeout(() => handleNextRef.current(), 50);
       }
       return () => { if (timer) clearTimeout(timer); };
     }
@@ -486,9 +495,12 @@ export default function AdventureGameView({
 
       let timer: any;
       if (isNextDescription) {
-        timer = setTimeout(() => handleNext(), 50);
+        timer = setTimeout(() => handleNextRef.current(), 50);
       } else {
         setTypedText('（クリックして次に進む）');
+        if (isSkip) {
+          timer = setTimeout(() => handleNextRef.current(), 350);
+        }
       }
       return () => { if (timer) clearTimeout(timer); };
     }
@@ -502,15 +514,16 @@ export default function AdventureGameView({
       audioSynth.playWait();
       let timer: any;
       if (isSkip) {
-        timer = setTimeout(() => handleNext(), 350);
+        timer = setTimeout(() => handleNextRef.current(), 350);
       } else if (isAutoplay) {
-        timer = setTimeout(() => handleNext(), 1500);
+        timer = setTimeout(() => handleNextRef.current(), 1500);
       }
       return () => { if (timer) clearTimeout(timer); };
     }
 
     // Handle segmented dialogue types
     const textToType = currentSegments[segmentIndex] || '';
+    const stepKey = `${currentIndex}:${segmentIndex}`;
     setTypedText('');
     setIsTyping(true);
 
@@ -519,19 +532,17 @@ export default function AdventureGameView({
       setTypedText(textToType);
       setIsTyping(false);
 
-      // Append to backlog
+      // Append to backlog (deduplicated by stepKey)
       const speakerData = findCharacterConfig(currentStep.speaker);
-      setBacklog(prev => [
-        ...prev,
-        {
-          speakerName: speakerData?.displayName || currentStep.speaker,
-          text: textToType,
-          color: speakerData?.color
-        }
-      ]);
+      appendToBacklog(
+        stepKey,
+        speakerData?.displayName || currentStep.speaker,
+        textToType,
+        speakerData?.color
+      );
 
       // Automatically advance after a short latency
-      const timer = setTimeout(() => handleNext(), 150);
+      const timer = setTimeout(() => handleNextRef.current(), 150);
       return () => clearTimeout(timer);
     }
 
@@ -554,42 +565,33 @@ export default function AdventureGameView({
         }
         setIsTyping(false);
 
-        // Record to backlog
+        // Record to backlog (deduplicated by stepKey)
         const speakerData = findCharacterConfig(currentStep.speaker);
-        setBacklog(prev => [
-          ...prev,
-          {
-            speakerName: speakerData?.displayName || currentStep.speaker,
-            text: textToType,
-            color: speakerData?.color
-          }
-        ]);
-
-        // Autoplay advance logic
-        if (isAutoplay) {
-          setTimeout(() => {
-            handleNext();
-          }, 1800);
-        }
+        appendToBacklog(
+          stepKey,
+          speakerData?.displayName || currentStep.speaker,
+          textToType,
+          speakerData?.color
+        );
       }
     }, speed);
 
     return () => {
       if (typewriterTimer.current) clearInterval(typewriterTimer.current);
     };
-  }, [currentIndex, segmentIndex, currentSegments, isSkip, scenario, isStarted]);
+  }, [currentIndex, segmentIndex, currentSegments, isSkip, scenario, isStarted, isEnded, appendToBacklog]);
 
   // Handle auto advance triggers when toggling autoplay
   useEffect(() => {
-    if (!isStarted) return;
+    if (!isStarted || isEnded || isSkip) return;
     if (isAutoplay && !isTyping && currentStep) {
       const waitTime = currentStep.type === 'click-wait' ? 1000 : 1800;
       const t = setTimeout(() => {
-        handleNext();
+        handleNextRef.current();
       }, waitTime);
       return () => clearTimeout(t);
     }
-  }, [isAutoplay, isTyping, currentIndex, isStarted]);
+  }, [isAutoplay, isTyping, currentIndex, isStarted, isEnded, isSkip, currentStep]);
 
   // Advance story
   const handleNext = () => {
@@ -608,14 +610,12 @@ export default function AdventureGameView({
       setIsTyping(false);
 
       const speakerData = findCharacterConfig(currentStep.speaker);
-      setBacklog(prev => [
-        ...prev,
-        {
-          speakerName: speakerData?.displayName || currentStep.speaker,
-          text: targetTxt,
-          color: speakerData?.color
-        }
-      ]);
+      appendToBacklog(
+        `${currentIndex}:${segmentIndex}`,
+        speakerData?.displayName || currentStep.speaker,
+        targetTxt,
+        speakerData?.color
+      );
       return;
     }
 
@@ -643,7 +643,6 @@ export default function AdventureGameView({
     if (typewriterTimer.current) clearInterval(typewriterTimer.current);
     setCurrentIndex(0);
     setSegmentIndex(0);
-    setCurrentSegments([]);
     setTypedText('');
     setIsTyping(false);
     setBacklog([]);
@@ -1430,8 +1429,8 @@ export default function AdventureGameView({
                     まだログはありません。
                   </div>
                 ) : (
-                  backlog.map((log, index) => (
-                    <div key={index} className="text-xs space-y-1 pb-3 border-b border-zinc-800/30">
+                  backlog.map((log) => (
+                    <div key={log.stepKey} className="text-xs space-y-1 pb-3 border-b border-zinc-800/30">
                       {log.speakerName ? (
                         <div
                           style={{ color: log.color || '#9ca3af' }}
