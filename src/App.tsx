@@ -110,7 +110,32 @@ const extractTextFromHtml = (htmlContent: string) => {
 
 export default function App() {
   const [blogs, setBlogs] = useLocalStorage<BlogItem[]>('adventure-blogs', DEFAULT_BLOGS);
-  const [scenarios, setScenarios] = useLocalStorage<Record<string, ScenarioConfig>>('adventure-scenarios-config', DEFAULT_SCENARIOS);
+  const [storedScenarios, setScenarios] = useLocalStorage<Record<string, ScenarioConfig>>('adventure-scenarios-config', DEFAULT_SCENARIOS);
+  const scenarios = React.useMemo(() => {
+    const merged: Record<string, ScenarioConfig> = { ...DEFAULT_SCENARIOS };
+    for (const [id, savedConfig] of Object.entries(storedScenarios) as [string, ScenarioConfig][]) {
+      if (merged[id]) {
+        merged[id] = {
+          ...merged[id],
+          characters: {
+            ...savedConfig.characters,
+            ...merged[id].characters,
+          },
+          scenes: {
+            ...(savedConfig.scenes || {}),
+            ...(merged[id].scenes || {}),
+          },
+          items: {
+            ...(savedConfig.items || {}),
+            ...(merged[id].items || {}),
+          },
+        };
+      } else {
+        merged[id] = savedConfig;
+      }
+    }
+    return merged;
+  }, [storedScenarios]);
   const [selectedBlogId, setSelectedBlogId] = useState<string>(DEFAULT_BLOGS[0]?.id || '');
   const [activeTab, setActiveTab] = useState<'editor' | 'scenarios' | 'integration'>('editor');
   const [copiedText, setCopiedText] = useState(false);

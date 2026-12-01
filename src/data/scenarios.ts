@@ -64,6 +64,13 @@ import AnimeAzarashiUrl from '../assets/images/anime_azarashi_otaku_boy_17824565
 import AnimeYokoUrl from '../assets/images/anime_yoko_bob_girl_1782456527259.jpg';
 import AnimeDelinquentTrioUrl from '../assets/images/anime_delinquent_trio_1782456543516.jpg';
 
+import StudyRoomBgUrl from '../assets/images/study_room_bg_1796126216155.jpg';
+import HibikiPortraitUrl from '../assets/images/hibiki_portrait_1796126217329.jpg';
+import SatoshiHorrorPortraitUrl from '../assets/images/satoshi_custom_horror.png';
+import KamuParkBgUrl from '../assets/images/kamu_park_bg_1796131073417.jpg';
+import KamuTownBgUrl from '../assets/images/kamu_town_bg_1796131073211.jpg';
+import AnimeAtsushiUrl from '../assets/images/anime_atsushi_portrait_1796131364077.jpg';
+
 export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
   "汎用": {
     id: "汎用",
@@ -312,11 +319,20 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
         avatarUrl: AnimeDelinquentTrioUrl,
         color: "#dc2626",
         position: "center"
+      },
+      "篤史": {
+        key: "篤史",
+        displayName: "篤史",
+        avatarUrl: AnimeAtsushiUrl,
+        color: "#ea580c",
+        position: "right"
       }
     },
     scenes: {
       "標準": AnimeHouseGardenBgUrl,
-      "庭": AnimeHouseGardenBgUrl
+      "庭": AnimeHouseGardenBgUrl,
+      "公園": KamuParkBgUrl,
+      "街中": KamuTownBgUrl
     }
   },
   "攻装騎獣ドラゴンユンボ": {
@@ -383,6 +399,30 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
       "標準": AnimeMedievalVillageBgUrl,
       "中世の田舎町": AnimeMedievalVillageBgUrl,
       "黒い森": AnimeMedievalForestBgUrl
+    }
+  },
+  "ぬうぼうさん": {
+    id: "ぬうぼうさん",
+    themeColor: "slate",
+    characters: {
+      "ヒビキ": {
+        key: "ヒビキ",
+        displayName: "ヒビキ",
+        avatarUrl: HibikiPortraitUrl,
+        color: "#94a3b8", // slate-400
+        position: "left"
+      },
+      "サトシ": {
+        key: "サトシ",
+        displayName: "サトシ",
+        avatarUrl: SatoshiHorrorPortraitUrl,
+        color: "#dc2626", // red-600
+        position: "right"
+      }
+    },
+    scenes: {
+      "標準": StudyRoomBgUrl,
+      "勉強部屋": StudyRoomBgUrl
     }
   }
 };
@@ -644,6 +684,31 @@ export const DEFAULT_BLOGS: BlogItem[] = [
 ジーン: ここが一番落ち着く。……ほら、お前も座れ。
 
 イシュー: もう、ジーン様ったら！
+
+【おわり】`
+  },
+  {
+    id: "sample-9",
+    title: "ぬうぼうさん（ヒビキとサトシ）",
+    category: "サンプル",
+    description: "",
+    content: `【タイトル】
+ぬうぼうさん
+
+【ぬうぼうさん】
+【シーン】標準
+【登場人物】ヒビキ
+
+ヒビキ: ……今日も、学校では誰とも口をきかなかったな。
+ヒビキ: 早く寝よう。明日もどうせ同じだ……。
+
+【登場人物】ヒビキ、サトシ
+
+サトシ: ……ヒビキ。まだ、起きてるんだ。
+
+ヒビキ: ……っ！？　だ、誰だよ……お前……。
+
+サトシ: サトシだよ。ほら、友達だろ。ずっと、ここにいたよ。
 
 【おわり】`
   }
