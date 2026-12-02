@@ -8,6 +8,60 @@ import { ParsedScenario, ScenarioConfig, DialogueItem, CharacterConfig } from '.
 import { motion, AnimatePresence } from 'motion/react';
 import { Play, RotateCcw, Volume2, VolumeX, X, ChevronRight, CornerDownLeft, Eye, MessageSquare, FastForward, Gamepad2 } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
+import { useLocalStorage } from '../hooks/useLocalStorage';
+
+type MessageSize = 'small' | 'medium' | 'large';
+
+const MESSAGE_SIZE_OPTIONS: { value: MessageSize; label: string }[] = [
+  { value: 'small', label: '小' },
+  { value: 'medium', label: '中' },
+  { value: 'large', label: '大' },
+];
+
+const MESSAGE_SIZE_STYLES: Record<
+  MessageSize,
+  {
+    footerPadding: string;
+    containerMaxWidth: string;
+    boxClass: string;
+    badgeClass: string;
+    textClass: string;
+    waitTextClass: string;
+    cursorClass: string;
+    logTextClass: string;
+  }
+> = {
+  small: {
+    footerPadding: 'pt-3 pb-3 sm:pt-5 sm:pb-6 px-3 sm:px-6 md:px-8',
+    containerMaxWidth: 'max-w-4xl',
+    boxClass: 'p-4 sm:p-5 md:p-6 min-h-[105px] sm:min-h-[135px] max-h-[34dvh] sm:max-h-[36dvh]',
+    badgeClass: '-top-3 left-4 sm:left-6 px-3 sm:px-4 py-0.5 sm:py-1 text-[10px] sm:text-xs',
+    textClass: 'text-xs sm:text-sm md:text-base leading-relaxed font-semibold sm:font-bold tracking-wide mt-1.5 sm:mt-2',
+    waitTextClass: 'text-[11px] sm:text-sm',
+    cursorClass: 'w-1.5 h-3.5',
+    logTextClass: 'text-xs',
+  },
+  medium: {
+    footerPadding: 'pt-2 pb-2.5 sm:pt-4 sm:pb-5 px-2.5 sm:px-6 md:px-8',
+    containerMaxWidth: 'max-w-5xl',
+    boxClass: 'p-4 sm:p-6 md:p-7 min-h-[130px] sm:min-h-[170px] md:min-h-[190px] max-h-[42dvh] sm:max-h-[44dvh]',
+    badgeClass: '-top-3.5 left-4 sm:left-6 px-3.5 sm:px-5 py-0.5 sm:py-1 text-xs sm:text-sm',
+    textClass: 'text-sm sm:text-lg md:text-xl leading-relaxed font-semibold sm:font-bold tracking-wide mt-2 sm:mt-2.5',
+    waitTextClass: 'text-xs sm:text-base',
+    cursorClass: 'w-2 h-4 sm:h-5',
+    logTextClass: 'text-sm',
+  },
+  large: {
+    footerPadding: 'pt-1.5 pb-2 sm:pt-3 sm:pb-4 px-2 sm:px-5 md:px-8',
+    containerMaxWidth: 'max-w-6xl',
+    boxClass: 'p-4 sm:p-7 md:p-8 min-h-[160px] sm:min-h-[210px] md:min-h-[240px] max-h-[48dvh] sm:max-h-[50dvh]',
+    badgeClass: '-top-3.5 sm:-top-4 left-4 sm:left-7 px-4 sm:px-5 py-1 sm:py-1.5 text-xs sm:text-base',
+    textClass: 'text-base sm:text-xl md:text-2xl leading-relaxed font-bold tracking-wide mt-2 sm:mt-3',
+    waitTextClass: 'text-sm sm:text-lg',
+    cursorClass: 'w-2.5 h-5 sm:h-6',
+    logTextClass: 'text-base',
+  },
+};
 
 interface AdventureGameViewProps {
   scenario: ParsedScenario;
@@ -127,6 +181,12 @@ export default function AdventureGameView({
   const [showLog, setShowLog] = useState(false);
   const [isEnded, setIsEnded] = useState(false);
   const [canClose, setCanClose] = useState(false);
+  const [rawMessageSize, setMessageSize] = useLocalStorage<MessageSize>('adventure-message-size', 'small');
+  const messageSize: MessageSize =
+    rawMessageSize === 'small' || rawMessageSize === 'medium' || rawMessageSize === 'large'
+      ? rawMessageSize
+      : 'small';
+  const msgStyle = MESSAGE_SIZE_STYLES[messageSize];
 
   // Prevent accidental quick double clicks/touches from instantly skipping ending screen
   useEffect(() => {
@@ -179,17 +239,41 @@ export default function AdventureGameView({
   // Segment pagination state
   const [segmentIndex, setSegmentIndex] = useState(0);
 
-  // Resize listener
+  // Resize listener + ResizeObserver on stage area so character face windows adapt
+  // whenever viewport size, message box size (小/中/大), or wrapped text height changes
   useEffect(() => {
-    const handleResize = () => {
+    const updateMeasurements = () => {
       setWindowSize({ width: window.innerWidth, height: window.innerHeight });
       if (mainRef.current) {
-        setStageSize({ width: mainRef.current.clientWidth, height: mainRef.current.clientHeight });
+        setStageSize({
+          width: mainRef.current.clientWidth,
+          height: mainRef.current.clientHeight,
+        });
       }
     };
-    handleResize(); // Initial measurement
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+
+    updateMeasurements();
+    window.addEventListener('resize', updateMeasurements);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && mainRef.current) {
+      observer = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const { width, height } = entry.contentRect;
+          setStageSize((prev) =>
+            Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+              ? prev
+              : { width, height }
+          );
+        }
+      });
+      observer.observe(mainRef.current);
+    }
+
+    return () => {
+      window.removeEventListener('resize', updateMeasurements);
+      if (observer) observer.disconnect();
+    };
   }, []);
 
 
@@ -726,6 +810,7 @@ export default function AdventureGameView({
     const isLandscape = windowSize.width > windowSize.height;
     const isMobile = windowSize.width < 640;
     const isLargeScreen = !isMobile && (isLandscape || windowSize.width >= 768);
+    const isCompactStage = stageSize.height > 0 && stageSize.height < 280;
 
     let widthPx = 280; // default max width
     let alignY: 'center' | 'bottom' = 'center';
@@ -768,72 +853,72 @@ export default function AdventureGameView({
         topPx = "0%"; // Exactly center
         widthPx = windowSize.width * 0.70; 
       } else if (total === 2) {
-        // Left slightly up, Right slightly down for balance
-        leftPercent = index === 0 ? 25 : 75;
-        topPx = index === 0 ? "-15%" : "15%"; 
-        widthPx = windowSize.width * 0.55;
+        // When stage height is tight (e.g. large message window on mobile), place side-by-side cleanly
+        leftPercent = index === 0 ? 27 : 73;
+        topPx = isCompactStage ? "0%" : (index === 0 ? "-12%" : "12%");
+        widthPx = windowSize.width * (isCompactStage ? 0.44 : 0.52);
       } else if (total === 3) {
         // 3 characters: Top 2, Bottom center 1
         const isTop = index < 2;
         if (isTop) {
-          leftPercent = index === 0 ? 25 : 75;
-          topPx = "-22%";
+          leftPercent = index === 0 ? 26 : 74;
+          topPx = "-23%";
         } else {
           leftPercent = 50; // Bottom center
-          topPx = "18%"; // Shifted up slightly for balance
+          topPx = "21%";
         }
-        widthPx = windowSize.width * 0.50;
+        widthPx = windowSize.width * 0.48;
       } else {
-        // 4 characters: 2x2 Grid (Shifted up slightly for balance)
+        // 4 characters: 2x2 Grid
         const isLeft = index % 2 === 0;
         const isTop = index < 2;
-        leftPercent = isLeft ? 25 : 75;
-        topPx = isTop ? "-24%" : "16%";
-        widthPx = windowSize.width * 0.48;
+        leftPercent = isLeft ? 26 : 74;
+        topPx = isTop ? "-23%" : "21%";
+        widthPx = windowSize.width * 0.46;
       }
     }
 
-    // Apply strict stageSize boundaries for adaptive scaling
+    // Apply strict stageSize boundaries for adaptive scaling (accounts for avatar 3:4 aspect + name badge)
     if (stageSize.width > 0 && stageSize.height > 0) {
-       let maxCharHeight = stageSize.height * 0.92; // leave breathing room
+       const labelHeight = isMobile ? 26 : 34;
+
+       // Determine safe max height per character based on vertical row count
+       let maxRowHeightRatio = 0.90;
+       if (!isLargeScreen) {
+         if (total === 2 && !isCompactStage) {
+           maxRowHeightRatio = 0.72;
+         } else if (total >= 3) {
+           maxRowHeightRatio = 0.46;
+         }
+       }
+
+       const maxAvatarHeight = Math.max(56, stageSize.height * maxRowHeightRatio - labelHeight);
        let expectedHeight = widthPx * 1.3333; // 4/3 ratio
        
-       if (expectedHeight > maxCharHeight) {
-          expectedHeight = maxCharHeight;
+       if (expectedHeight > maxAvatarHeight) {
+          expectedHeight = maxAvatarHeight;
           widthPx = expectedHeight * 0.75;
        }
 
        if (isLargeScreen) {
-          // If horizontal row doesn't fit, scale down up to 60%
-          const requiredWidth = widthPx * total * 1.05;
+          // Fit horizontal row comfortably within stage width
+          const requiredWidth = widthPx * total * 1.08;
           if (requiredWidth > stageSize.width) {
-             const scaleRate = Math.max(0.6, stageSize.width / requiredWidth);
+             const scaleRate = Math.max(0.45, stageSize.width / requiredWidth);
              widthPx *= scaleRate;
           }
        } else {
           // If portrait grid width is too narrow, shrink width
-          const cols = total >= 3 ? 2 : total;
-          const requiredWidth = widthPx * cols * 1.1;
+          const cols = total >= 2 ? 2 : 1;
+          const requiredWidth = widthPx * cols * 1.12;
           if (requiredWidth > stageSize.width) {
-             widthPx = (stageSize.width / cols) * 0.9;
-          }
-          // If portrait grid vertical items don't fit, shrink up to 70%
-          if (total >= 3) {
-             const idealWidth = windowSize.width * 0.45;
-             const idealHeight = idealWidth * 1.3333;
-             const hasVerticalSpace = stageSize.height > 0 && (idealHeight * 2.1) < stageSize.height * 0.95;
-
-             const requiredHeight = hasVerticalSpace ? (widthPx * 1.3333) * 2.25 : (widthPx * 1.3333) * 1.5; 
-             if (requiredHeight > stageSize.height) {
-                const scaleRate = Math.max(0.65, stageSize.height / requiredHeight);
-                widthPx *= scaleRate;
-             }
+             widthPx = (stageSize.width / cols) * 0.88;
           }
        }
     }
 
-    // Cap width to sensible max limits
-    widthPx = Math.min(widthPx, isMobile ? 320 : 420);
+    // Cap width to sensible min/max limits
+    widthPx = Math.max(48, Math.min(widthPx, isMobile ? 320 : 420));
 
     return {
       left: `${leftPercent}%`,
@@ -929,8 +1014,13 @@ export default function AdventureGameView({
 
     if (activeSpotlightKey && isSpotlighted) {
         resolvedLeft = '50%';
-        resolvedTopPx = typeof topPx === 'string' && topPx.includes('%') ? `calc(${topPx} + 5%)` : -10;
-        resolvedWidthPx = widthPx * 1.15;
+        resolvedTopPx = 0;
+        const labelHeight = windowSize.width < 640 ? 26 : 34;
+        const maxSpotlightWidth =
+          stageSize.height > 0
+            ? Math.max(72, (stageSize.height * 0.90 - labelHeight) * 0.75)
+            : widthPx * 1.15;
+        resolvedWidthPx = Math.min(widthPx * 1.15, maxSpotlightWidth);
         resolvedAlignY = 'center';
     }
 
@@ -981,7 +1071,7 @@ export default function AdventureGameView({
 
         {/* Avatar frame */}
         {charConfig.avatarUrl ? (
-          <div style={{ width: resolvedWidthPx }} className="relative rounded-xl sm:rounded-2xl overflow-hidden border-2 sm:border-4 border-zinc-900 bg-zinc-800 aspect-[3/4]">
+          <div style={{ width: resolvedWidthPx }} className="relative rounded-xl sm:rounded-2xl overflow-hidden border-2 sm:border-4 border-zinc-900 bg-zinc-800 aspect-[3/4] transition-[width] duration-300 ease-out">
             <OptimizedImage
               src={charConfig.avatarUrl}
               alt={charConfig.displayName}
@@ -991,7 +1081,7 @@ export default function AdventureGameView({
             />
           </div>
         ) : (
-          <div style={{ width: resolvedWidthPx }} className="relative aspect-[3/4] pointer-events-none" />
+          <div style={{ width: resolvedWidthPx }} className="relative aspect-[3/4] pointer-events-none transition-[width] duration-300 ease-out" />
         )}
 
         {/* Label banner */}
@@ -1203,7 +1293,7 @@ export default function AdventureGameView({
         </header>
 
         {/* Stage: Character Area */}
-        <main ref={mainRef} className="relative z-10 flex-1 w-full max-w-[1400px] px-2 sm:px-4 mx-auto select-none min-h-[140px] sm:min-h-[220px]">
+        <main ref={mainRef} className="relative z-10 flex-1 w-full max-w-[1400px] px-2 sm:px-4 mx-auto select-none min-h-[110px] sm:min-h-[160px]">
           {/* Absolute Wrapper to hold all responsive characters */}
           <div className="absolute inset-x-0 bottom-0 top-0 overflow-visible pointer-events-none">
             <AnimatePresence>
@@ -1224,7 +1314,7 @@ export default function AdventureGameView({
                           src={itemConfig.imageUrl} 
                           alt={itemConfig.name}
                           optimizeOptions={{ maxWidth: 512, maxHeight: 512, quality: 0.85 }}
-                          className="max-h-[50vh] max-w-[80vw] object-contain rounded-2xl border-2 border-white/20"
+                          className="max-h-[38dvh] sm:max-h-[44dvh] max-w-[80vw] object-contain rounded-2xl border-2 border-white/20"
                         />
                       </div>
                       <div className="mt-4 bg-black/80 px-6 py-2 rounded-full border border-white/20 text-white/90 font-bold tracking-widest text-sm sm:text-base">
@@ -1258,8 +1348,8 @@ export default function AdventureGameView({
         </main>
 
       {/* Bottom segment for dialog box (always at bottom) */}
-      <footer className="relative z-20 shrink-0 flex flex-col justify-end pt-3 pb-3 sm:pt-5 sm:pb-6 px-3 sm:px-6 md:px-8 pointer-events-none">
-        <div className="w-full max-w-4xl mx-auto flex flex-col gap-2.5 pointer-events-auto">
+      <footer className={`relative z-20 shrink-0 flex flex-col justify-end pointer-events-none transition-all duration-300 ${msgStyle.footerPadding}`}>
+        <div className={`w-full ${msgStyle.containerMaxWidth} mx-auto flex flex-col gap-2 sm:gap-2.5 pointer-events-auto transition-all duration-300`}>
           
           {/* Sub-Controller Rails */}
           <div 
@@ -1281,6 +1371,31 @@ export default function AdventureGameView({
 
             {/* Novel mode options */}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              {/* Message window size selector (小 / 中 / 大) */}
+              <div
+                className="flex items-center bg-zinc-900 border border-zinc-800 rounded-full p-0.5 text-[9px] sm:text-[10px] font-bold"
+                role="group"
+                aria-label="メッセージサイズ"
+                title="メッセージウインドウの大きさ（ブラウザに保存されます）"
+              >
+                <span className="text-zinc-500 pl-2 pr-1 hidden min-[380px]:inline select-none">文字</span>
+                {MESSAGE_SIZE_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setMessageSize(option.value)}
+                    aria-pressed={messageSize === option.value}
+                    className={`px-2 sm:px-2.5 py-0.5 rounded-full transition-all cursor-pointer ${
+                      messageSize === option.value
+                        ? 'bg-emerald-600 text-white font-black shadow-sm'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+
               <button
                 onClick={() => {
                   setIsSkip(false);
@@ -1324,7 +1439,7 @@ export default function AdventureGameView({
 
           {/* Interactive Dialogue container */}
           <div
-            className={`group relative rounded-xl sm:rounded-2xl p-4 sm:p-5 md:p-6 shadow-2xl transition-all cursor-pointer select-none backdrop-blur border bg-black/75 hover:bg-black/85 flex flex-col min-h-[105px] sm:min-h-[135px] ${
+            className={`group relative rounded-xl sm:rounded-2xl shadow-2xl transition-all duration-300 cursor-pointer select-none backdrop-blur border bg-black/75 hover:bg-black/85 flex flex-col ${msgStyle.boxClass} ${
               resolvedSpeakerConfig ? 'border-zinc-700 ring-2 ring-white/5 shadow-white/5' : 'border-zinc-800'
             }`}
             id="dialogue-click-box"
@@ -1341,7 +1456,7 @@ export default function AdventureGameView({
                   backgroundColor: resolvedSpeakerConfig?.color || '#3f3f46',
                   color: getTextColorForBackground(resolvedSpeakerConfig?.color || '#3f3f46')
                 }}
-                className="absolute -top-3 left-4 sm:left-6 px-3 sm:px-4 py-0.5 sm:py-1 rounded-md sm:rounded-lg font-black text-[10px] sm:text-xs tracking-wider shadow-md border border-white/20 whitespace-nowrap"
+                className={`absolute rounded-md sm:rounded-lg font-black tracking-wider shadow-md border border-white/20 whitespace-nowrap transition-all duration-300 ${msgStyle.badgeClass}`}
               >
                 {activeSpeakerKey}
               </motion.div>
@@ -1351,18 +1466,18 @@ export default function AdventureGameView({
           {/* Main Text Content */}
           <div 
             style={{ overflowWrap: 'anywhere' }}
-            className="text-xs sm:text-sm md:text-base leading-relaxed font-semibold sm:font-bold tracking-wide mt-1.5 sm:mt-2 whitespace-pre-wrap"
+            className={`flex-1 overflow-y-auto pr-5 sm:pr-10 whitespace-pre-wrap transition-all duration-300 ${msgStyle.textClass}`}
           >
             {currentStep ? (
               currentStep.type === 'click-wait' ? (
-                <span className="text-yellow-400 font-mono italic animate-pulse text-[11px] sm:text-sm">
+                <span className={`text-yellow-400 font-mono italic animate-pulse ${msgStyle.waitTextClass}`}>
                   ーーー クリックでストーリーを進行 ーーー
                 </span>
               ) : (
                 <span>
                   {typedText}
                   {isTyping && (
-                    <span className="inline-block w-1.5 h-3.5 ml-1 bg-yellow-400 animate-pulse" />
+                    <span className={`inline-block ml-1 bg-yellow-400 animate-pulse align-middle ${msgStyle.cursorClass}`} />
                   )}
                 </span>
               )
@@ -1376,7 +1491,7 @@ export default function AdventureGameView({
 
           {/* Glowing Advanced Trigger Icon */}
           {currentStep && (
-            <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 text-zinc-400 group-hover:text-yellow-400 hover:scale-110 transition-all flex items-center gap-1">
+            <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 text-zinc-400 group-hover:text-yellow-400 hover:scale-110 transition-all flex items-center gap-1 pointer-events-none">
               <span className="text-[8px] sm:text-[10px] uppercase tracking-widest font-mono hidden sm:inline group-hover:opacity-100 opacity-60">
                 {isTyping ? "SKIP" : "NEXT"}
               </span>
@@ -1443,7 +1558,7 @@ export default function AdventureGameView({
                           [天の声 / ナレーション]
                         </div>
                       )}
-                      <p className="text-zinc-200 leading-relaxed font-medium">{log.text}</p>
+                      <p className={`text-zinc-200 leading-relaxed font-medium ${msgStyle.logTextClass}`}>{log.text}</p>
                     </div>
                   ))
                 )}
