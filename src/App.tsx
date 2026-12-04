@@ -140,6 +140,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'editor' | 'scenarios' | 'integration'>('editor');
   const [copiedText, setCopiedText] = useState(false);
   const [integrationBlogUrl, setIntegrationBlogUrl] = useState('https://example.com/my-blog-post');
+  const [integrationCinemaMode, setIntegrationCinemaMode] = useState(false);
   
   // Game state: when populated, shows the adventure game popup overlay over the whole screen
   const [activePlayScenario, setActivePlayScenario] = useState<ParsedScenario | null>(null);
@@ -149,6 +150,72 @@ export default function App() {
   const [fetchLogs, setFetchLogs] = useState<string[]>([]);
   const [showDebugLogs, setShowDebugLogs] = useState<boolean>(false);
   const [showReferrerEndScreen, setShowReferrerEndScreen] = useState<boolean>(false);
+
+  // Playback command query options (?mode=cinema / ?mode=auto / ?kiosk=1 or individual ?minimal=1&no_intro=1&autoplay=1&mute=1&loop=1)
+  const [playerOptions, setPlayerOptions] = useState<{
+    cinemaMode: boolean;
+    minimalUI: boolean;
+    skipIntro: boolean;
+    initialAutoplay: boolean;
+    initialMuted: boolean;
+    loop: boolean;
+  }>(() => {
+    const defaultOpts = {
+      cinemaMode: false,
+      minimalUI: false,
+      skipIntro: false,
+      initialAutoplay: false,
+      initialMuted: false,
+      loop: false,
+    };
+    if (typeof window === 'undefined') return defaultOpts;
+    const sp = new URLSearchParams(window.location.search);
+    const isTruthy = (v: string | null) => {
+      if (!v) return false;
+      const n = v.trim().toLowerCase();
+      return n === '1' || n === 'true' || n === 'yes' || n === 'on';
+    };
+    const isFalsy = (v: string | null) => {
+      if (!v) return false;
+      const n = v.trim().toLowerCase();
+      return n === '0' || n === 'false' || n === 'no' || n === 'off';
+    };
+
+    const modeParam = (sp.get('mode') || '').trim().toLowerCase();
+    const cinemaMode = modeParam === 'cinema';
+    const isPresetAutoMinimal =
+      cinemaMode ||
+      modeParam === 'auto' ||
+      modeParam === 'minimal' ||
+      modeParam === 'kiosk' ||
+      isTruthy(sp.get('kiosk'));
+
+    const minimalParam = sp.get('minimal') ?? sp.get('compact');
+    const uiParam = (sp.get('ui') || '').trim().toLowerCase();
+    const noIntroParam = sp.get('no_intro') ?? sp.get('skip_intro') ?? sp.get('autostart');
+    const autoplayParam = sp.get('autoplay');
+
+    const minimalUI = isFalsy(minimalParam)
+      ? false
+      : isPresetAutoMinimal || isTruthy(minimalParam) || uiParam === 'minimal';
+    const skipIntro = isFalsy(noIntroParam)
+      ? false
+      : isPresetAutoMinimal || isTruthy(noIntroParam);
+    const initialAutoplay = isFalsy(autoplayParam)
+      ? false
+      : isPresetAutoMinimal || isTruthy(autoplayParam);
+    const initialMuted = isTruthy(sp.get('mute') ?? sp.get('muted'));
+    const loop = isTruthy(sp.get('loop'));
+
+    return {
+      cinemaMode,
+      minimalUI,
+      skipIntro,
+      initialAutoplay,
+      initialMuted,
+      loop,
+    };
+  });
 
   // Referrer / external parameter access detection:
   // When accessed via an external blog referrer or query params (?url=, ?auto=1, etc.),
@@ -192,6 +259,9 @@ export default function App() {
   });
 
   const startPlayingScenario = (parsed: ParsedScenario) => {
+    if (typeof window !== 'undefined') {
+      window.__STORY_FINISHED__ = false;
+    }
     setActivePlayScenario(parsed);
     setLastPlayedScenario(parsed);
     setShowReferrerEndScreen(false);
@@ -499,10 +569,33 @@ export default function App() {
     const handlePostMessage = (event: MessageEvent) => {
       // Validate incoming data schema
       if (event.data && typeof event.data === 'object') {
-        const { action, content, blogText, payload } = event.data;
+        const { action, content, blogText, payload, mode, minimal, minimalUI, skipIntro, noIntro, autoplay, mute, loop } = event.data;
         const targetContent = content || blogText || payload;
 
         if ((action === 'play-scenario' || action === 'load-blog') && typeof targetContent === 'string') {
+          const isCinema = mode === 'cinema';
+          const isPreset = isCinema || mode === 'auto' || mode === 'minimal' || mode === 'kiosk';
+          if (
+            isPreset ||
+            mode !== undefined ||
+            minimal !== undefined ||
+            minimalUI !== undefined ||
+            skipIntro !== undefined ||
+            noIntro !== undefined ||
+            autoplay !== undefined ||
+            mute !== undefined ||
+            loop !== undefined
+          ) {
+            setPlayerOptions((prev) => ({
+              cinemaMode: mode !== undefined ? isCinema : prev.cinemaMode,
+              minimalUI: minimalUI ?? minimal ?? (isPreset ? true : prev.minimalUI),
+              skipIntro: skipIntro ?? noIntro ?? (isPreset ? true : prev.skipIntro),
+              initialAutoplay: autoplay ?? (isPreset ? true : prev.initialAutoplay),
+              initialMuted: mute ?? prev.initialMuted,
+              loop: loop ?? prev.loop,
+            }));
+          }
+
           const parsed = parseBlogContent(targetContent);
           if (parsed && parsed.length > 0) {
             startPlayingScenario(parsed[0]);
@@ -638,7 +731,8 @@ export default function App() {
   });
 </script>`;
 
-  const directLinkUrl = `${currentAppURL}?url=${encodeURIComponent(integrationBlogUrl)}`;
+  const cinemaQuerySuffix = integrationCinemaMode ? '&mode=cinema' : '';
+  const directLinkUrl = `${currentAppURL}?url=${encodeURIComponent(integrationBlogUrl)}${cinemaQuerySuffix}`;
 
   const handleCopy = (textToCopy: string) => {
     navigator.clipboard.writeText(textToCopy);
@@ -651,7 +745,12 @@ export default function App() {
   // conceal the main editor/builder UI entirely and render only the player / end screen.
   if (isReferrerMode) {
     return (
-      <div className="min-h-screen bg-zinc-950 text-white flex flex-col items-center justify-center font-sans selection:bg-emerald-500 selection:text-white relative overflow-hidden" id="app-root-referrer-mode">
+      <div
+        className={`bg-zinc-950 text-white flex flex-col items-center justify-center font-sans selection:bg-emerald-500 selection:text-white relative overflow-hidden ${
+          playerOptions.cinemaMode ? 'w-[100vw] h-[100vh] max-w-none' : 'min-h-screen'
+        }`}
+        id="app-root-referrer-mode"
+      >
         {/* Full-Screen Conversation Game View */}
         <AnimatePresence>
           {activePlayScenario && (
@@ -659,6 +758,12 @@ export default function App() {
               scenario={activePlayScenario}
               config={resolvedConfig}
               allConfigs={DEFAULT_SCENARIOS}
+              cinemaMode={playerOptions.cinemaMode}
+              minimalUI={playerOptions.minimalUI}
+              skipIntro={playerOptions.skipIntro}
+              initialAutoplay={playerOptions.initialAutoplay}
+              initialMuted={playerOptions.initialMuted}
+              loop={playerOptions.loop}
               onClose={handleClosePlayer}
               onContinue={(nextUrl) => {
                  setActivePlayScenario(null);
@@ -943,6 +1048,66 @@ export default function App() {
                 </p>
               </div>
 
+              {/* Playback Mode Option Toggle & Query Reference */}
+              <div className="border border-emerald-200 rounded-xl p-5 bg-emerald-50/60 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-black text-emerald-950 flex items-center gap-2">
+                      <span>再生モード用コマンドクエリ（最小コンパネ・OP省略・オート進行）</span>
+                    </h3>
+                    <p className="text-[11px] text-emerald-900/80 mt-1 leading-relaxed">
+                      URLクエリに <code className="bg-emerald-100 px-1.5 py-0.5 rounded font-bold">&amp;mode=cinema</code> を付けると、コンパネを最小限にし、オープニング画面を省略してオートモードで自動再生します。
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2.5 bg-white border border-emerald-200 px-3.5 py-2 rounded-xl cursor-pointer shrink-0 shadow-xs select-none">
+                    <input
+                      type="checkbox"
+                      checked={integrationCinemaMode}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setIntegrationCinemaMode(checked);
+                        setPlayerOptions((prev) => ({
+                          ...prev,
+                          cinemaMode: checked,
+                          minimalUI: checked,
+                          skipIntro: checked,
+                          initialAutoplay: checked,
+                        }));
+                      }}
+                      className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                    />
+                    <span className="text-xs font-bold text-emerald-950">生成コードに付与する</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono">
+                  <div className="bg-white border border-emerald-100 rounded-lg p-2.5">
+                    <span className="font-bold text-emerald-700">mode=cinema</span>
+                    <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
+                      最小コンパネ＋OP省略＋オート再生＋文字「大」固定＋TikTokセーフゾーン(下部+180px)＋全画面フィット(100vw/100vh)
+                    </span>
+                  </div>
+                  <div className="bg-white border border-emerald-100 rounded-lg p-2.5">
+                    <span className="font-bold text-emerald-700">minimal=1 / no_intro=1 / autoplay=1</span>
+                    <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
+                      コンパネ最小化・OP省略・オート開始を個別に組み合わせて指定可能
+                    </span>
+                  </div>
+                  <div className="bg-white border border-emerald-100 rounded-lg p-2.5">
+                    <span className="font-bold text-emerald-700">mute=1</span>
+                    <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
+                      初期状態をミュート（無音）で開始
+                    </span>
+                  </div>
+                  <div className="bg-white border border-emerald-100 rounded-lg p-2.5">
+                    <span className="font-bold text-emerald-700">loop=1</span>
+                    <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
+                      最後まで再生したら自動で最初からループ再生
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               {/* Method A: Static url parameter */}
               <div className="border border-zinc-200 rounded-xl p-5 bg-zinc-50 space-y-4">
                 <div className="flex items-start justify-between">
@@ -1017,7 +1182,7 @@ export default function App() {
                   <p className="text-[11px] text-yellow-800/90 leading-relaxed">
                     多くのブログでは、プライバシー保護の観点からリファラー（流入元URL）がドメインのみに丸められてしまいます。<br/>
                     これを回避するには、ブログ記事内のリンクタグに <strong><code className="bg-yellow-100 px-1 py-0.5 rounded">referrerpolicy="unsafe-url"</code></strong> を追加してください。<br/>
-                    <code>&lt;a href=".../?auto=1" referrerpolicy="unsafe-url"&gt;ゲームを起動&lt;/a&gt;</code> <br/>
+                    <code>&lt;a href=".../?auto=1{cinemaQuerySuffix}" referrerpolicy="unsafe-url"&gt;ゲームを起動&lt;/a&gt;</code> <br/>
                     また、<strong><code className="bg-yellow-100 px-1 py-0.5 rounded">?utm_source=ブログ記事URL</code></strong> や <strong><code className="bg-yellow-100 px-1 py-0.5 rounded">?ref=ブログ記事URL</code></strong> などのリンクパラメータを併用しても自動取得が可能です。CMSごとの固定URLタグ（<code>{'{Permalink}'}</code>など）を用いてURLを出力してください。
                   </p>
                 </div>
@@ -1027,9 +1192,9 @@ export default function App() {
                     基本のリンク (これだけだとリファラーが丸められる事があります)
                   </span>
                   <div className="bg-zinc-50 p-2.5 rounded-lg border font-mono text-[11px] text-zinc-700 break-all flex items-center justify-between gap-4">
-                    <span className="select-all flex-1 line-clamp-1">{currentAppURL}?auto=1</span>
+                    <span className="select-all flex-1 line-clamp-1">{`${currentAppURL}?auto=1${cinemaQuerySuffix}`}</span>
                     <button
-                      onClick={() => handleCopy(`${currentAppURL}?auto=1`)}
+                      onClick={() => handleCopy(`${currentAppURL}?auto=1${cinemaQuerySuffix}`)}
                       className="p-1.5 hover:bg-zinc-200 rounded text-zinc-500 transition-all shrink-0 cursor-pointer"
                       title="URLをコピー"
                     >
@@ -1043,9 +1208,9 @@ export default function App() {
                     リファラー対策済みのHTMLリンクタグ (推奨)
                   </span>
                   <div className="bg-zinc-50 p-2.5 rounded-lg border font-mono text-[11px] text-zinc-700 break-all flex items-center justify-between gap-4">
-                    <span className="select-all flex-1">{`<a href="${currentAppURL}?auto=1" referrerpolicy="unsafe-url" target="_blank">プレイヤーを起動</a>`}</span>
+                    <span className="select-all flex-1">{`<a href="${currentAppURL}?auto=1${cinemaQuerySuffix}" referrerpolicy="unsafe-url" target="_blank">プレイヤーを起動</a>`}</span>
                     <button
-                      onClick={() => handleCopy(`<a href="${currentAppURL}?auto=1" referrerpolicy="unsafe-url" target="_blank">プレイヤーを起動</a>`)}
+                      onClick={() => handleCopy(`<a href="${currentAppURL}?auto=1${cinemaQuerySuffix}" referrerpolicy="unsafe-url" target="_blank">プレイヤーを起動</a>`)}
                       className="p-1.5 hover:bg-zinc-200 rounded text-zinc-500 transition-all shrink-0 cursor-pointer"
                       title="タグをコピー"
                     >
@@ -1074,10 +1239,10 @@ export default function App() {
                       パターン1: ブログ記事内に直接ゲームを埋め込みたい場合
                     </span>
                     <div className="bg-zinc-900 text-zinc-200 p-2.5 rounded-lg font-mono text-[9px] select-all overflow-x-auto leading-normal space-y-1 max-h-48">
-                      {`<!-- 埋め込みプレイヤー(Android対応・自動追従) -->\n<iframe id="blog-game-player" style="width:100%; height:550px; border:none; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.1);"></iframe>\n<script>\n  (function() {\n    var iframe = document.getElementById('blog-game-player');\n    var appUrl = "${currentAppURL}";\n    iframe.src = appUrl + "?url=" + encodeURIComponent(window.location.href);\n  })();\n</script>`}
+                      {`<!-- 埋め込みプレイヤー(Android対応・自動追従) -->\n<iframe id="blog-game-player" style="width:100%; height:550px; border:none; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.1);"></iframe>\n<script>\n  (function() {\n    var iframe = document.getElementById('blog-game-player');\n    var appUrl = "${currentAppURL}";\n    iframe.src = appUrl + "?url=" + encodeURIComponent(window.location.href) + "${cinemaQuerySuffix}";\n  })();\n</script>`}
                     </div>
                     <button
-                      onClick={() => handleCopy(`<!-- 埋め込みプレイヤー(Android対応・自動追従) -->\n<iframe id="blog-game-player" style="width:100%; height:550px; border:none; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.1);"></iframe>\n<script>\n  (function() {\n    var iframe = document.getElementById('blog-game-player');\n    var appUrl = "${currentAppURL}";\n    iframe.src = appUrl + "?url=" + encodeURIComponent(window.location.href);\n  })();\n</script>`)}
+                      onClick={() => handleCopy(`<!-- 埋め込みプレイヤー(Android対応・自動追従) -->\n<iframe id="blog-game-player" style="width:100%; height:550px; border:none; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.1);"></iframe>\n<script>\n  (function() {\n    var iframe = document.getElementById('blog-game-player');\n    var appUrl = "${currentAppURL}";\n    iframe.src = appUrl + "?url=" + encodeURIComponent(window.location.href) + "${cinemaQuerySuffix}";\n  })();\n</script>`)}
                       className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10.5px] rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1"
                     >
                       <Copy className="w-3.5 h-3.5" />
@@ -1091,10 +1256,10 @@ export default function App() {
                       パターン2: 記事内に『ゲームを別窓で遊ぶ』ボタンを作る場合
                     </span>
                     <div className="bg-zinc-900 text-zinc-200 p-2.5 rounded-lg font-mono text-[9px] select-all overflow-x-auto leading-normal space-y-1 max-h-48">
-                      {`<!-- ゲーム起動ボタン(Android対応・自動追従) -->\n<a id="blog-game-link" href="#" target="_blank" style="display:inline-flex; align-items:center; justify-content:center; padding:12px 24px; background-color:#10b981; color:#ffffff; font-weight:bold; border-radius:8px; text-decoration:none; text-shadow:none; text-align:center;">\n  🎮 会話劇ゲームを別窓で起動\n</a>\n<script>\n  (function() {\n    var link = document.getElementById('blog-game-link');\n    var appUrl = "${currentAppURL}";\n    link.href = appUrl + "?url=" + encodeURIComponent(window.location.href);\n  })();\n</script>`}
+                      {`<!-- ゲーム起動ボタン(Android対応・自動追従) -->\n<a id="blog-game-link" href="#" target="_blank" style="display:inline-flex; align-items:center; justify-content:center; padding:12px 24px; background-color:#10b981; color:#ffffff; font-weight:bold; border-radius:8px; text-decoration:none; text-shadow:none; text-align:center;">\n  🎮 会話劇ゲームを別窓で起動\n</a>\n<script>\n  (function() {\n    var link = document.getElementById('blog-game-link');\n    var appUrl = "${currentAppURL}";\n    link.href = appUrl + "?url=" + encodeURIComponent(window.location.href) + "${cinemaQuerySuffix}";\n  })();\n</script>`}
                     </div>
                     <button
-                      onClick={() => handleCopy(`<!-- ゲーム起動ボタン(Android対応・自動追従) -->\n<a id="blog-game-link" href="#" target="_blank" style="display:inline-flex; align-items:center; justify-content:center; padding:12px 24px; background-color:#10b981; color:#ffffff; font-weight:bold; border-radius:8px; text-decoration:none; text-shadow:none; text-align:center;">\n  🎮 会話劇ゲームを別窓で起動\n</a>\n<script>\n  (function() {\n    var link = document.getElementById('blog-game-link');\n    var appUrl = "${currentAppURL}";\n    link.href = appUrl + "?url=" + encodeURIComponent(window.location.href);\n  })();\n</script>`)}
+                      onClick={() => handleCopy(`<!-- ゲーム起動ボタン(Android対応・自動追従) -->\n<a id="blog-game-link" href="#" target="_blank" style="display:inline-flex; align-items:center; justify-content:center; padding:12px 24px; background-color:#10b981; color:#ffffff; font-weight:bold; border-radius:8px; text-decoration:none; text-shadow:none; text-align:center;">\n  🎮 会話劇ゲームを別窓で起動\n</a>\n<script>\n  (function() {\n    var link = document.getElementById('blog-game-link');\n    var appUrl = "${currentAppURL}";\n    link.href = appUrl + "?url=" + encodeURIComponent(window.location.href) + "${cinemaQuerySuffix}";\n  })();\n</script>`)}
                       className="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10.5px] rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1"
                     >
                       <Copy className="w-3.5 h-3.5" />
@@ -1183,6 +1348,12 @@ export default function App() {
             scenario={activePlayScenario}
             config={resolvedConfig}
             allConfigs={DEFAULT_SCENARIOS}
+            cinemaMode={playerOptions.cinemaMode}
+            minimalUI={playerOptions.minimalUI}
+            skipIntro={playerOptions.skipIntro}
+            initialAutoplay={playerOptions.initialAutoplay}
+            initialMuted={playerOptions.initialMuted}
+            loop={playerOptions.loop}
             onClose={handleClosePlayer}
             onContinue={(nextUrl) => {
                setActivePlayScenario(null);

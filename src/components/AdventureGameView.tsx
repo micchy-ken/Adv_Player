@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { ParsedScenario, ScenarioConfig, DialogueItem, CharacterConfig } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
-import { Play, RotateCcw, Volume2, VolumeX, X, ChevronRight, CornerDownLeft, Eye, MessageSquare, FastForward, Gamepad2 } from 'lucide-react';
+import { Play, Pause, RotateCcw, Volume2, VolumeX, X, ChevronRight, CornerDownLeft, Eye, MessageSquare, FastForward, Gamepad2 } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 
@@ -63,12 +63,24 @@ const MESSAGE_SIZE_STYLES: Record<
   },
 };
 
+declare global {
+  interface Window {
+    __STORY_FINISHED__?: boolean;
+  }
+}
+
 interface AdventureGameViewProps {
   scenario: ParsedScenario;
   config: ScenarioConfig;
   allConfigs?: Record<string, ScenarioConfig>;
   onClose: () => void;
   onContinue?: (nextUrl: string) => void;
+  cinemaMode?: boolean;
+  minimalUI?: boolean;
+  skipIntro?: boolean;
+  initialAutoplay?: boolean;
+  initialMuted?: boolean;
+  loop?: boolean;
 }
 
 // Retro Synthesized Audio System
@@ -81,7 +93,7 @@ class RetroAudioSynth {
       this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {});
     }
   }
 
@@ -169,24 +181,38 @@ export default function AdventureGameView({
   config,
   allConfigs = {},
   onClose,
-  onContinue
+  onContinue,
+  cinemaMode = false,
+  minimalUI = false,
+  skipIntro = false,
+  initialAutoplay = false,
+  initialMuted = false,
+  loop = false
 }: AdventureGameViewProps) {
-  const [isStarted, setIsStarted] = useState(false);
+  const [isStarted, setIsStarted] = useState(() => Boolean(skipIntro));
   const [currentIndex, setCurrentIndex] = useState(0);
   const [typedText, setTypedText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isAutoplay, setIsAutoplay] = useState(false);
+  const [isMuted, setIsMuted] = useState(() => Boolean(initialMuted));
+  const [isAutoplay, setIsAutoplay] = useState(() => Boolean(initialAutoplay));
   const [isSkip, setIsSkip] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [isEnded, setIsEnded] = useState(false);
   const [canClose, setCanClose] = useState(false);
   const [rawMessageSize, setMessageSize] = useLocalStorage<MessageSize>('adventure-message-size', 'small');
-  const messageSize: MessageSize =
-    rawMessageSize === 'small' || rawMessageSize === 'medium' || rawMessageSize === 'large'
+  const messageSize: MessageSize = cinemaMode
+    ? 'large'
+    : rawMessageSize === 'small' || rawMessageSize === 'medium' || rawMessageSize === 'large'
       ? rawMessageSize
       : 'small';
   const msgStyle = MESSAGE_SIZE_STYLES[messageSize];
+
+  // Reset global story completion flag whenever a scenario loads
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.__STORY_FINISHED__ = false;
+    }
+  }, [scenario]);
 
   // Prevent accidental quick double clicks/touches from instantly skipping ending screen
   useEffect(() => {
@@ -550,15 +576,10 @@ export default function AdventureGameView({
       
       let timer: any;
       if (currentStep.type === 'scene-change' && currentStep.sceneTitle) {
-        // If it has a title, pause for a moment or wait for click.
-        // For visual novels, usually chapter titles stay until click, or fade out after 2-3s.
-        // We'll treat it like 'click-wait' so user can see the title, 
-        // OR auto advance after 2 seconds if autoplay is on.
+        // Show chapter/scene title until click or auto-advance via autoplay effect
         setTypedText(`【 ${currentStep.sceneTitle} 】\n\n（クリックして次に進む）`);
         if (isSkip) {
           timer = setTimeout(() => handleNextRef.current(), 350);
-        } else if (isAutoplay) {
-          timer = setTimeout(() => handleNextRef.current(), 2000);
         }
       } else {
         // Instant visual transition, auto-advance immediately.
@@ -599,8 +620,6 @@ export default function AdventureGameView({
       let timer: any;
       if (isSkip) {
         timer = setTimeout(() => handleNextRef.current(), 350);
-      } else if (isAutoplay) {
-        timer = setTimeout(() => handleNextRef.current(), 1500);
       }
       return () => { if (timer) clearTimeout(timer); };
     }
@@ -665,17 +684,39 @@ export default function AdventureGameView({
     };
   }, [currentIndex, segmentIndex, currentSegments, isSkip, scenario, isStarted, isEnded, appendToBacklog]);
 
-  // Handle auto advance triggers when toggling autoplay
+  // Handle unified auto-advance triggers when autoplay is active
   useEffect(() => {
-    if (!isStarted || isEnded || isSkip) return;
-    if (isAutoplay && !isTyping && currentStep) {
-      const waitTime = currentStep.type === 'click-wait' ? 1000 : 1800;
-      const t = setTimeout(() => {
-        handleNextRef.current();
-      }, waitTime);
-      return () => clearTimeout(t);
+    if (!isStarted || isEnded || isSkip || !isAutoplay || isTyping || !currentStep) return;
+
+    // Instant visual transition steps already auto-advance in 50ms in the main step effect
+    const isInstantTransition =
+      currentStep.type === 'characters-change' ||
+      currentStep.type === 'spotlight' ||
+      currentStep.type === 'spotlight-end' ||
+      (currentStep.type === 'scene-change' && !currentStep.sceneTitle);
+    if (isInstantTransition) return;
+
+    if (currentStep.type === 'show-item') {
+      const nextItem = scenario.items[currentIndex + 1];
+      const isNextDescription = nextItem && (
+        (nextItem.type === 'dialogue' && !nextItem.speaker) ||
+        nextItem.type === 'click-wait'
+      );
+      if (isNextDescription) return;
     }
-  }, [isAutoplay, isTyping, currentIndex, isStarted, isEnded, isSkip, currentStep]);
+
+    const waitTime =
+      currentStep.type === 'click-wait'
+        ? 1200
+        : currentStep.type === 'scene-change' || currentStep.type === 'show-item'
+          ? 2000
+          : 1800;
+
+    const t = setTimeout(() => {
+      handleNextRef.current();
+    }, waitTime);
+    return () => clearTimeout(t);
+  }, [isAutoplay, isTyping, currentIndex, segmentIndex, isStarted, isEnded, isSkip, currentStep, scenario.items]);
 
   // Advance story
   const handleNext = () => {
@@ -715,11 +756,21 @@ export default function AdventureGameView({
       audioSynth.playNext();
       setSegmentIndex(0);
       setCurrentIndex(prev => prev + 1);
+    } else if (loop) {
+      // Loop playback seamlessly from the beginning
+      setCurrentIndex(0);
+      setSegmentIndex(0);
+      setTypedText('');
+      setIsTyping(false);
+      setBacklog([]);
     } else {
       // Reached physical end of dialogue events
       setIsAutoplay(false);
       setIsSkip(false);
       setIsEnded(true);
+      if (typeof window !== 'undefined') {
+        window.__STORY_FINISHED__ = true;
+      }
     }
   };
 
@@ -730,6 +781,10 @@ export default function AdventureGameView({
     setTypedText('');
     setIsTyping(false);
     setBacklog([]);
+    setIsAutoplay(Boolean(initialAutoplay));
+    if (typeof window !== 'undefined') {
+      window.__STORY_FINISHED__ = false;
+    }
     audioSynth.playIntro();
   };
 
@@ -809,7 +864,9 @@ export default function AdventureGameView({
     
     const isLandscape = windowSize.width > windowSize.height;
     const isMobile = windowSize.width < 640;
-    const isLargeScreen = !isMobile && (isLandscape || windowSize.width >= 768);
+    const isLargeScreen = cinemaMode
+      ? isLandscape
+      : !isMobile && (isLandscape || windowSize.width >= 768);
     const isCompactStage = stageSize.height > 0 && stageSize.height < 280;
 
     let widthPx = 280; // default max width
@@ -917,8 +974,11 @@ export default function AdventureGameView({
        }
     }
 
-    // Cap width to sensible min/max limits
-    widthPx = Math.max(48, Math.min(widthPx, isMobile ? 320 : 420));
+    // Cap width to sensible min/max limits (allow full-resolution scaling in cinemaMode for 1080x1920 recording)
+    const maxCharWidth = cinemaMode
+      ? Math.max(420, windowSize.width * 0.72)
+      : (isMobile ? 320 : 420);
+    widthPx = Math.max(48, Math.min(widthPx, maxCharWidth));
 
     return {
       left: `${leftPercent}%`,
@@ -1075,7 +1135,7 @@ export default function AdventureGameView({
             <OptimizedImage
               src={charConfig.avatarUrl}
               alt={charConfig.displayName}
-              optimizeOptions={{ maxWidth: 512, maxHeight: 768, quality: 0.85 }}
+              optimizeOptions={cinemaMode ? { maxWidth: 1024, maxHeight: 1365, quality: 0.92 } : { maxWidth: 512, maxHeight: 768, quality: 0.85 }}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-top"
             />
@@ -1099,7 +1159,9 @@ export default function AdventureGameView({
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-hidden flex flex-col justify-between bg-zinc-950 font-sans text-zinc-100 h-[100dvh]"
+      className={`fixed inset-0 z-50 overflow-hidden flex flex-col justify-between bg-zinc-950 font-sans text-zinc-100 ${
+        cinemaMode ? 'w-[100vw] h-[100vh] max-w-none' : 'h-[100dvh]'
+      }`}
       id="adventure-game-overlay"
       onClick={handleNext}
     >
@@ -1201,7 +1263,7 @@ export default function AdventureGameView({
               <OptimizedImage
                 src={currentSceneState.bgUrl}
                 alt="Adventure Game Background"
-                optimizeOptions={{ maxWidth: 1280, maxHeight: 800, quality: 0.85 }}
+                optimizeOptions={cinemaMode ? { maxWidth: 1920, maxHeight: 1920, quality: 0.92 } : { maxWidth: 1280, maxHeight: 800, quality: 0.85 }}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover select-none pointer-events-none"
               />
@@ -1224,76 +1286,133 @@ export default function AdventureGameView({
       </div>
 
       <div className="relative z-10 flex flex-col flex-1 w-full h-full overflow-hidden">
-        {/* Top Header Grid */}
-        <header 
-          className="relative z-20 flex items-center justify-between p-3 sm:p-4 md:px-6 bg-gradient-to-b from-black/80 to-transparent"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex flex-col">
-            <span className="text-[9px] sm:text-[10px] text-emerald-400 font-bold tracking-wider uppercase flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Adventure Mode Active
-            </span>
-            <h1 className="text-xs sm:text-sm md:text-base font-black tracking-tight text-white drop-shadow truncate max-w-[150px] min-[380px]:max-w-[200px] sm:max-w-xs md:max-w-none">
-              {scenario.title || config.name}
-            </h1>
-          </div>
-
-          {/* Dashboard Tools */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Fullscreen Tool */}
+        {/* Top Header Grid (Full vs Minimal Floating Bar) */}
+        {minimalUI ? (
+          <div
+            className="absolute top-2.5 right-2.5 sm:top-3.5 sm:right-3.5 z-30 flex items-center gap-1 bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/10 rounded-full p-1 transition-opacity opacity-70 hover:opacity-100 shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+            id="minimal-control-bar"
+          >
             <button
+              type="button"
               onClick={() => {
-                if (!document.fullscreenElement) {
-                  document.documentElement.requestFullscreen().catch(() => {});
-                } else if (document.exitFullscreen) {
-                  document.exitFullscreen();
-                }
+                setIsSkip(false);
+                setIsAutoplay(!isAutoplay);
               }}
-              className="p-1.5 sm:p-2 bg-black/40 hover:bg-black/60 border border-white/10 rounded-lg text-zinc-300 transition-colors cursor-pointer flex"
-              title="全画面表示"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
-            </button>
-            {/* Backlog viewer button */}
-            <button
-              onClick={() => setShowLog(!showLog)}
-              className={`p-1.5 sm:p-2 rounded-lg border text-[11px] sm:text-xs gap-1 flex items-center transition-colors cursor-pointer ${
-                showLog ? 'bg-zinc-800 text-white border-zinc-600' : 'bg-black/40 text-zinc-300 border-white/10 hover:bg-black/60'
+              className={`px-2 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                isAutoplay
+                  ? 'bg-amber-600/90 text-white'
+                  : 'text-zinc-300 hover:bg-white/10 hover:text-white'
               }`}
-              title="会話ログ"
+              title={isAutoplay ? "オート再生を一時停止" : "オート再生を再開"}
             >
-              <MessageSquare className="w-3.5 h-3.5 sm:w-4 h-4" />
-              <span className="hidden min-[400px]:inline">ログ({backlog.length})</span>
+              {isAutoplay ? (
+                <Pause className="w-3 h-3 fill-current" />
+              ) : (
+                <Play className="w-3 h-3 fill-current" />
+              )}
+              <span className="hidden sm:inline">{isAutoplay ? "AUTO" : "PAUSE"}</span>
             </button>
 
-            {/* Mute button */}
             <button
+              type="button"
               onClick={() => setIsMuted(!isMuted)}
-              className="p-1.5 sm:p-2 bg-black/40 hover:bg-black/60 border border-white/10 rounded-lg text-zinc-300 transition-colors cursor-pointer"
+              className="p-1.5 rounded-full text-zinc-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
               title={isMuted ? "ミュート解除" : "ミュート"}
             >
-              {isMuted ? <VolumeX className="w-3.5 h-3.5 sm:w-4 h-4 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 sm:w-4 h-4" />}
+              {isMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>
 
-            {/* Close adventure game button */}
             <button
+              type="button"
               onClick={() => {
                 if (document.fullscreenElement && document.exitFullscreen) {
                   document.exitFullscreen().catch(() => {});
                 }
                 onClose();
               }}
-              className="p-1.5 sm:p-2 bg-rose-600/90 hover:bg-rose-700 text-white rounded-lg transition-all shadow-lg hover:rotate-90 duration-200 cursor-pointer"
-              title="ゲームを終了"
+              className="p-1.5 rounded-full bg-rose-600/80 hover:bg-rose-600 text-white transition-colors cursor-pointer"
+              title="終了"
             >
-              <X className="w-3.5 h-3.5 sm:w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
-        </header>
+        ) : (
+          <header 
+            className="relative z-20 flex items-center justify-between p-3 sm:p-4 md:px-6 bg-gradient-to-b from-black/80 to-transparent"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-col">
+              <span className="text-[9px] sm:text-[10px] text-emerald-400 font-bold tracking-wider uppercase flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                Adventure Mode Active
+              </span>
+              <h1 className="text-xs sm:text-sm md:text-base font-black tracking-tight text-white drop-shadow truncate max-w-[150px] min-[380px]:max-w-[200px] sm:max-w-xs md:max-w-none">
+                {scenario.title || config.name}
+              </h1>
+            </div>
+
+            {/* Dashboard Tools */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Fullscreen Tool */}
+              <button
+                onClick={() => {
+                  if (!document.fullscreenElement) {
+                    document.documentElement.requestFullscreen().catch(() => {});
+                  } else if (document.exitFullscreen) {
+                    document.exitFullscreen();
+                  }
+                }}
+                className="p-1.5 sm:p-2 bg-black/40 hover:bg-black/60 border border-white/10 rounded-lg text-zinc-300 transition-colors cursor-pointer flex"
+                title="全画面表示"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+              </button>
+              {/* Backlog viewer button */}
+              <button
+                onClick={() => setShowLog(!showLog)}
+                className={`p-1.5 sm:p-2 rounded-lg border text-[11px] sm:text-xs gap-1 flex items-center transition-colors cursor-pointer ${
+                  showLog ? 'bg-zinc-800 text-white border-zinc-600' : 'bg-black/40 text-zinc-300 border-white/10 hover:bg-black/60'
+                }`}
+                title="会話ログ"
+              >
+                <MessageSquare className="w-3.5 h-3.5 sm:w-4 h-4" />
+                <span className="hidden min-[400px]:inline">ログ({backlog.length})</span>
+              </button>
+
+              {/* Mute button */}
+              <button
+                onClick={() => setIsMuted(!isMuted)}
+                className="p-1.5 sm:p-2 bg-black/40 hover:bg-black/60 border border-white/10 rounded-lg text-zinc-300 transition-colors cursor-pointer"
+                title={isMuted ? "ミュート解除" : "ミュート"}
+              >
+                {isMuted ? <VolumeX className="w-3.5 h-3.5 sm:w-4 h-4 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 sm:w-4 h-4" />}
+              </button>
+
+              {/* Close adventure game button */}
+              <button
+                onClick={() => {
+                  if (document.fullscreenElement && document.exitFullscreen) {
+                    document.exitFullscreen().catch(() => {});
+                  }
+                  onClose();
+                }}
+                className="p-1.5 sm:p-2 bg-rose-600/90 hover:bg-rose-700 text-white rounded-lg transition-all shadow-lg hover:rotate-90 duration-200 cursor-pointer"
+                title="ゲームを終了"
+              >
+                <X className="w-3.5 h-3.5 sm:w-4 h-4" />
+              </button>
+            </div>
+          </header>
+        )}
 
         {/* Stage: Character Area */}
-        <main ref={mainRef} className="relative z-10 flex-1 w-full max-w-[1400px] px-2 sm:px-4 mx-auto select-none min-h-[110px] sm:min-h-[160px]">
+        <main
+          ref={mainRef}
+          className={`relative z-10 flex-1 w-full mx-auto select-none min-h-[110px] sm:min-h-[160px] ${
+            cinemaMode ? 'max-w-none px-4 sm:px-8' : 'max-w-[1400px] px-2 sm:px-4'
+          }`}
+        >
           {/* Absolute Wrapper to hold all responsive characters */}
           <div className="absolute inset-x-0 bottom-0 top-0 overflow-visible pointer-events-none">
             <AnimatePresence>
@@ -1347,95 +1466,105 @@ export default function AdventureGameView({
           )}
         </main>
 
-      {/* Bottom segment for dialog box (always at bottom) */}
-      <footer className={`relative z-20 shrink-0 flex flex-col justify-end pointer-events-none transition-all duration-300 ${msgStyle.footerPadding}`}>
-        <div className={`w-full ${msgStyle.containerMaxWidth} mx-auto flex flex-col gap-2 sm:gap-2.5 pointer-events-auto transition-all duration-300`}>
+      {/* Bottom segment for dialog box (always at bottom; +180px safe zone in cinemaMode for TikTok UI) */}
+      <footer
+        className={`relative z-20 shrink-0 flex flex-col justify-end pointer-events-none transition-all duration-300 ${
+          cinemaMode ? 'pt-2 pb-[188px] sm:pt-3 sm:pb-[196px] px-4 sm:px-8' : msgStyle.footerPadding
+        }`}
+      >
+        <div
+          className={`w-full mx-auto flex flex-col gap-2 sm:gap-2.5 pointer-events-auto transition-all duration-300 ${
+            cinemaMode ? 'max-w-none' : msgStyle.containerMaxWidth
+          }`}
+        >
           
-          {/* Sub-Controller Rails */}
-          <div 
-            className="flex gap-2 min-[520px]:items-center min-[520px]:justify-between flex-col min-[520px]:flex-row px-1"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Progress counter */}
-            <div className="text-[9px] sm:text-[10px] font-mono text-zinc-400 bg-black/60 px-3 py-1 rounded-full border border-white/5 self-start min-[520px]:self-auto">
-              PROGRESS:{' '}
-              <span className="text-yellow-400 font-bold">
-                {dialogueLinesLeftCount.completed}
-              </span>{' '}
-              /{' '}
-              <span className="text-zinc-500">
-                {dialogueLinesLeftCount.total}
-              </span>{' '}
-              LINES
-            </div>
-
-            {/* Novel mode options */}
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {/* Message window size selector (小 / 中 / 大) */}
-              <div
-                className="flex items-center bg-zinc-900 border border-zinc-800 rounded-full p-0.5 text-[9px] sm:text-[10px] font-bold"
-                role="group"
-                aria-label="メッセージサイズ"
-                title="メッセージウインドウの大きさ（ブラウザに保存されます）"
-              >
-                <span className="text-zinc-500 pl-2 pr-1 hidden min-[380px]:inline select-none">文字</span>
-                {MESSAGE_SIZE_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setMessageSize(option.value)}
-                    aria-pressed={messageSize === option.value}
-                    className={`px-2 sm:px-2.5 py-0.5 rounded-full transition-all cursor-pointer ${
-                      messageSize === option.value
-                        ? 'bg-emerald-600 text-white font-black shadow-sm'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
+          {/* Sub-Controller Rails (hidden in minimalUI mode) */}
+          {!minimalUI && (
+            <div 
+              className="flex gap-2 min-[520px]:items-center min-[520px]:justify-between flex-col min-[520px]:flex-row px-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Progress counter */}
+              <div className="text-[9px] sm:text-[10px] font-mono text-zinc-400 bg-black/60 px-3 py-1 rounded-full border border-white/5 self-start min-[520px]:self-auto">
+                PROGRESS:{' '}
+                <span className="text-yellow-400 font-bold">
+                  {dialogueLinesLeftCount.completed}
+                </span>{' '}
+                /{' '}
+                <span className="text-zinc-500">
+                  {dialogueLinesLeftCount.total}
+                </span>{' '}
+                LINES
               </div>
 
-              <button
-                onClick={() => {
-                  setIsSkip(false);
-                  setIsAutoplay(!isAutoplay);
-                }}
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[9px] sm:text-[10px] font-bold transition-all border cursor-pointer ${
-                  isAutoplay
-                    ? 'bg-amber-600 text-white border-amber-500 font-black animate-pulse'
-                    : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
-                }`}
-              >
-                <Play className="w-2.5 h-2.5 sm:w-3 h-3 fill-current" />
-                <span>オート: {isAutoplay ? "ON" : "OFF"}</span>
-              </button>
+              {/* Novel mode options */}
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                {/* Message window size selector (小 / 中 / 大) */}
+                <div
+                  className="flex items-center bg-zinc-900 border border-zinc-800 rounded-full p-0.5 text-[9px] sm:text-[10px] font-bold"
+                  role="group"
+                  aria-label="メッセージサイズ"
+                  title="メッセージウインドウの大きさ（ブラウザに保存されます）"
+                >
+                  <span className="text-zinc-500 pl-2 pr-1 hidden min-[380px]:inline select-none">文字</span>
+                  {MESSAGE_SIZE_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setMessageSize(option.value)}
+                      aria-pressed={messageSize === option.value}
+                      className={`px-2 sm:px-2.5 py-0.5 rounded-full transition-all cursor-pointer ${
+                        messageSize === option.value
+                          ? 'bg-emerald-600 text-white font-black shadow-sm'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
 
-              <button
-                onClick={() => {
-                  setIsAutoplay(false);
-                  setIsSkip(!isSkip);
-                }}
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[9px] sm:text-[10px] font-bold transition-all border cursor-pointer ${
-                  isSkip
-                    ? 'bg-rose-600 text-white border-rose-500 font-black'
-                    : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
-                }`}
-                title="セリフ演出をスキップして高速で進めます"
-              >
-                <FastForward className="w-2.5 h-2.5 sm:w-3 h-3" />
-                <span>スキップ: {isSkip ? "ON" : "OFF"}</span>
-              </button>
+                <button
+                  onClick={() => {
+                    setIsSkip(false);
+                    setIsAutoplay(!isAutoplay);
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[9px] sm:text-[10px] font-bold transition-all border cursor-pointer ${
+                    isAutoplay
+                      ? 'bg-amber-600 text-white border-amber-500 font-black animate-pulse'
+                      : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+                  }`}
+                >
+                  <Play className="w-2.5 h-2.5 sm:w-3 h-3 fill-current" />
+                  <span>オート: {isAutoplay ? "ON" : "OFF"}</span>
+                </button>
 
-              <button
-                onClick={handleReset}
-                className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-400 hover:text-white px-2.5 sm:px-3 py-1 rounded-full text-[9px] sm:text-[10px] transition-colors cursor-pointer animate-fade"
-              >
-                <RotateCcw className="w-2.5 h-2.5 sm:w-3 h-3" />
-                <span>最初から</span>
-              </button>
+                <button
+                  onClick={() => {
+                    setIsAutoplay(false);
+                    setIsSkip(!isSkip);
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[9px] sm:text-[10px] font-bold transition-all border cursor-pointer ${
+                    isSkip
+                      ? 'bg-rose-600 text-white border-rose-500 font-black'
+                      : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+                  }`}
+                  title="セリフ演出をスキップして高速で進めます"
+                >
+                  <FastForward className="w-2.5 h-2.5 sm:w-3 h-3" />
+                  <span>スキップ: {isSkip ? "ON" : "OFF"}</span>
+                </button>
+
+                <button
+                  onClick={handleReset}
+                  className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-400 hover:text-white px-2.5 sm:px-3 py-1 rounded-full text-[9px] sm:text-[10px] transition-colors cursor-pointer animate-fade"
+                >
+                  <RotateCcw className="w-2.5 h-2.5 sm:w-3 h-3" />
+                  <span>最初から</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Interactive Dialogue container */}
           <div
