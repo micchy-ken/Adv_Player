@@ -11,7 +11,7 @@ import ScenarioManager from './components/ScenarioManager';
 import AdventureGameView from './components/AdventureGameView';
 import { parseBlogContent, extractEntryLinks } from './utils/parser';
 import { useLocalStorage } from './hooks/useLocalStorage';
-import { BookOpen, Sliders, Play, Github, Gamepad2, Info, Share2, Copy, Check, Blocks, Link, RotateCcw, X } from 'lucide-react';
+import { BookOpen, Sliders, Play, Compass, Info, Share2, Copy, Check, Link, RotateCcw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 
 const extractTextFromHtml = (htmlContent: string) => {
@@ -703,7 +703,7 @@ export default function App() {
   };
 
   // Generate dynamic embeddable script for foreign blog owners
-  const currentAppURL = "https://micchy-ken.github.io/Adv_Player/";
+  const currentAppURL = "https://towaz-pfs.github.io/Adv_Player/";
   
   const iframeIntegrationCode = `<iframe 
   src="${currentAppURL}" 
@@ -787,7 +787,7 @@ export default function App() {
               <div className="bg-zinc-900 p-8 rounded-3xl shadow-2xl flex flex-col items-center gap-5 max-w-sm w-full text-center border border-zinc-800 animate-fade-in">
                 <div className="relative flex items-center justify-center">
                   <div className="w-16 h-16 border-4 border-emerald-950 border-t-emerald-500 rounded-full animate-spin"></div>
-                  <Gamepad2 className="w-6 h-6 text-emerald-400 absolute animate-pulse" />
+                  <Compass className="w-6 h-6 text-emerald-400 absolute animate-pulse" />
                 </div>
                 <div className="space-y-2">
                   <p className="text-base font-black text-white tracking-tight">シナリオを読み込んでいます...</p>
@@ -877,7 +877,7 @@ export default function App() {
           <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-zinc-950 text-white p-6 text-center select-none animate-fade-in">
             <div className="w-full max-w-sm bg-zinc-900/90 border border-zinc-800 rounded-3xl p-8 shadow-2xl space-y-6">
               <div className="w-16 h-16 bg-emerald-500/10 border border-emerald-500/20 rounded-full flex items-center justify-center mx-auto text-emerald-400 shadow-inner">
-                <Gamepad2 className="w-8 h-8" />
+                <Compass className="w-8 h-8" />
               </div>
 
               <div className="space-y-2">
@@ -938,19 +938,14 @@ export default function App() {
       <header className="bg-white border-b border-zinc-200 sticky top-0 z-30 px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-xs">
         <div className="flex items-center gap-3">
           <div className="bg-emerald-600 p-2 rounded-xl text-white shadow-md shadow-emerald-600/10 shrink-0">
-            <Gamepad2 className="w-5 h-5 animate-pulse" />
+            <Compass className="w-5 h-5" />
           </div>
-          <div>
-            <h1 className="text-sm sm:text-base font-black text-zinc-950 tracking-tight">
-              Blog to Adventure Game Builder
-            </h1>
-            <p className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider">
-              ブログ会話劇シミュレーター • プロトタイプ
-            </p>
-          </div>
+          <h1 className="text-sm sm:text-base font-black text-zinc-950 tracking-tight">
+            ADV Player
+          </h1>
         </div>
 
-        {/* View Switches & GitHub Info */}
+        {/* View Switches */}
         <div className="flex items-center flex-wrap gap-2">
           {/* Tab switches */}
           <div className="bg-zinc-100 p-1 rounded-xl flex border border-zinc-200">
@@ -976,7 +971,7 @@ export default function App() {
               id="tab-scenarios"
             >
               <Sliders className="w-3.5 h-3.5 text-purple-600" />
-              設定 (JSON)
+              設定
             </button>
             <button
               onClick={() => setActiveTab('integration')}
@@ -991,23 +986,8 @@ export default function App() {
               🤝 ブログ連動
             </button>
           </div>
-
-          {/* GitHub deployment auto indicator */}
-          <div className="flex items-center gap-1 bg-zinc-50 border border-zinc-200 text-zinc-500 px-3 py-1.5 rounded-xl text-[10px] font-semibold">
-            <Github className="w-3.5 h-3.5" />
-            <span>CI/CD: Auto Publish</span>
-            <div className="w-2 h-2 rounded-full bg-emerald-500" title="Automatic Push-to-Deploy enabled" />
-          </div>
         </div>
       </header>
-
-      {/* Info Status Board */}
-      <section className="bg-emerald-600 font-semibold text-white px-6 py-2.5 text-xs flex items-center justify-between gap-4" id="usage-status-bar">
-        <div className="flex items-center gap-2">
-          <Info className="w-4 h-4 shrink-0" />
-          <span>💡 使い方: 記事本文に「【タイトル】」、改行して「【シーン名】」、役名と台詞を「葵: セリフ」のように記述すると、Adv_Player が自動で読み取って豪華演出で再生します。</span>
-        </div>
-      </section>
 
       {/* Main Container Content */}
       <div className="flex-1 max-w-[1400px] w-full mx-auto" id="app-body-container">
@@ -1037,17 +1017,6 @@ export default function App() {
         {activeTab === 'integration' && (
           <div className="p-4 md:p-6" id="integration-tab-panel">
             <div className="max-w-4xl mx-auto bg-white border border-zinc-200 rounded-2xl p-6 md:p-8 shadow-sm space-y-8 animate-fade-in">
-              <div>
-                <h2 className="text-lg font-black text-zinc-950 flex items-center gap-2">
-                  <Share2 className="w-5 h-5 text-blue-600" />
-                  外部の個人ブログから自動再生させる仕組み
-                </h2>
-                <p className="text-xs text-zinc-500 mt-2 leading-relaxed">
-                  作成した Adv_Player は別サーバー（あなたのブログなど）から直接シナリオを読み取って自動起動する機能をあらかじめ備えています。<br />
-                  ブログ記事が読み込まれた時に、本アプリケーション（Adv_Player）へデータを引き渡し、ゲームを起動する多様な連携方法が利用可能です：
-                </p>
-              </div>
-
               {/* Playback Mode Option Toggle & Query Reference */}
               <div className="border border-emerald-200 rounded-xl p-5 bg-emerald-50/60 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1182,7 +1151,7 @@ export default function App() {
                   <p className="text-[11px] text-yellow-800/90 leading-relaxed">
                     多くのブログでは、プライバシー保護の観点からリファラー（流入元URL）がドメインのみに丸められてしまいます。<br/>
                     これを回避するには、ブログ記事内のリンクタグに <strong><code className="bg-yellow-100 px-1 py-0.5 rounded">referrerpolicy="unsafe-url"</code></strong> を追加してください。<br/>
-                    <code>&lt;a href=".../?auto=1{cinemaQuerySuffix}" referrerpolicy="unsafe-url"&gt;ゲームを起動&lt;/a&gt;</code> <br/>
+                    <code>&lt;a href="{currentAppURL}?auto=1{cinemaQuerySuffix}" referrerpolicy="unsafe-url"&gt;ゲームを起動&lt;/a&gt;</code> <br/>
                     また、<strong><code className="bg-yellow-100 px-1 py-0.5 rounded">?utm_source=ブログ記事URL</code></strong> や <strong><code className="bg-yellow-100 px-1 py-0.5 rounded">?ref=ブログ記事URL</code></strong> などのリンクパラメータを併用しても自動取得が可能です。CMSごとの固定URLタグ（<code>{'{Permalink}'}</code>など）を用いてURLを出力してください。
                   </p>
                 </div>
@@ -1217,123 +1186,6 @@ export default function App() {
                       <Copy className="w-4 h-4" />
                     </button>
                   </div>
-                </div>
-              </div>
-
-              {/* Method C: Dynamic HTML Scripting (Universal Bulletproof for Android/Webviews) */}
-              <div className="border border-indigo-200 rounded-xl p-5 bg-indigo-50/70 space-y-4 col-span-full">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2 bg-indigo-600 text-white border border-indigo-750 px-3 py-1 rounded-full text-[10px] font-black uppercase">
-                    方式 C (推奨・スマホ/アプリ完全対応)
-                  </div>
-                  <span className="text-xs font-black text-indigo-950">動的パラメータ自動付与方式（HTML貼り付け用）</span>
-                </div>
-                <p className="text-xs text-indigo-950/85 leading-relaxed font-medium">
-                  はてなブログなどの『HTML編集』画面に一言コピーするだけ。JavaScriptが自動的に現在の記事の正確なURL（例: <code>.../entry/2026/06/...</code>）を取得し、リファラー制限の影響を完全に無効化して確実に一発自動再生します。スマホWebView・Androidアプリでも100%機能する確実なコードです。
-                </p>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Option 1: Dynamic Embed Iframe */}
-                  <div className="bg-white border border-indigo-150 rounded-xl p-4 space-y-3 shadow-xs">
-                    <span className="block text-[10px] font-bold text-indigo-700">
-                      パターン1: ブログ記事内に直接ゲームを埋め込みたい場合
-                    </span>
-                    <div className="bg-zinc-900 text-zinc-200 p-2.5 rounded-lg font-mono text-[9px] select-all overflow-x-auto leading-normal space-y-1 max-h-48">
-                      {`<!-- 埋め込みプレイヤー(Android対応・自動追従) -->\n<iframe id="blog-game-player" style="width:100%; height:550px; border:none; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.1);"></iframe>\n<script>\n  (function() {\n    var iframe = document.getElementById('blog-game-player');\n    var appUrl = "${currentAppURL}";\n    iframe.src = appUrl + "?url=" + encodeURIComponent(window.location.href) + "${cinemaQuerySuffix}";\n  })();\n</script>`}
-                    </div>
-                    <button
-                      onClick={() => handleCopy(`<!-- 埋め込みプレイヤー(Android対応・自動追従) -->\n<iframe id="blog-game-player" style="width:100%; height:550px; border:none; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.1);"></iframe>\n<script>\n  (function() {\n    var iframe = document.getElementById('blog-game-player');\n    var appUrl = "${currentAppURL}";\n    iframe.src = appUrl + "?url=" + encodeURIComponent(window.location.href) + "${cinemaQuerySuffix}";\n  })();\n</script>`)}
-                      className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10.5px] rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>埋め込みコード(iframe)をコピー</span>
-                    </button>
-                  </div>
-
-                  {/* Option 2: Dynamic Tab Link */}
-                  <div className="bg-white border border-indigo-150 rounded-xl p-4 space-y-3 shadow-xs">
-                    <span className="block text-[10px] font-bold text-emerald-700">
-                      パターン2: 記事内に『ゲームを別窓で遊ぶ』ボタンを作る場合
-                    </span>
-                    <div className="bg-zinc-900 text-zinc-200 p-2.5 rounded-lg font-mono text-[9px] select-all overflow-x-auto leading-normal space-y-1 max-h-48">
-                      {`<!-- ゲーム起動ボタン(Android対応・自動追従) -->\n<a id="blog-game-link" href="#" target="_blank" style="display:inline-flex; align-items:center; justify-content:center; padding:12px 24px; background-color:#10b981; color:#ffffff; font-weight:bold; border-radius:8px; text-decoration:none; text-shadow:none; text-align:center;">\n  🎮 会話劇ゲームを別窓で起動\n</a>\n<script>\n  (function() {\n    var link = document.getElementById('blog-game-link');\n    var appUrl = "${currentAppURL}";\n    link.href = appUrl + "?url=" + encodeURIComponent(window.location.href) + "${cinemaQuerySuffix}";\n  })();\n</script>`}
-                    </div>
-                    <button
-                      onClick={() => handleCopy(`<!-- ゲーム起動ボタン(Android対応・自動追従) -->\n<a id="blog-game-link" href="#" target="_blank" style="display:inline-flex; align-items:center; justify-content:center; padding:12px 24px; background-color:#10b981; color:#ffffff; font-weight:bold; border-radius:8px; text-decoration:none; text-shadow:none; text-align:center;">\n  🎮 会話劇ゲームを別窓で起動\n</a>\n<script>\n  (function() {\n    var link = document.getElementById('blog-game-link');\n    var appUrl = "${currentAppURL}";\n    link.href = appUrl + "?url=" + encodeURIComponent(window.location.href) + "${cinemaQuerySuffix}";\n  })();\n</script>`)}
-                      className="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10.5px] rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>リンクボタンコードをコピー</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Method D: postMessage Embedding (Safe, highly interactive) */}
-              <div className="border border-zinc-200 rounded-xl p-5 bg-zinc-50 space-y-4">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2 bg-emerald-100 text-emerald-900 border border-emerald-200 px-3 py-1 rounded-full text-[10px] font-bold uppercase">
-                    方式 D
-                  </div>
-                  <span className="text-xs font-bold text-zinc-700">ブログ記事本文から自動抽出 (iframe埋め込み)</span>
-                </div>
-                <p className="text-xs text-zinc-600 leading-relaxed">
-                  ブログの本文内に <code>iframe</code> を埋め込み、親子間通信でテキストを受け渡す方式です。CORS制限を気にせず最もインタラクティブに配置できます。
-                </p>
-                <div className="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
-                  <span className="block text-[10px] font-black uppercase text-zinc-400 mb-1">
-                    埋め込み用 iframe コード (HTML編集画面に貼り付け)
-                  </span>
-                  <div className="bg-zinc-50 p-2.5 rounded-lg border font-mono text-[10px] text-zinc-700 break-all overflow-x-auto">
-                    {`<iframe id="adv-player-iframe" src="${currentAppURL}" style="width:100%; height:550px; border:none; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.05);"></iframe>`}
-                  </div>
-                </div>
-              </div>
-
-
-
-              {/* Debug Status Panel */}
-              <div className="border border-red-200 rounded-xl p-5 bg-red-50/50 space-y-3">
-                <div className="flex items-center gap-2 text-red-900 border-b border-red-100 pb-2 mb-2 font-bold text-xs">
-                  <Info className="w-4 h-4" />
-                  <span>デバッグ・ステータス情報</span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[10px] sm:text-xs text-mono">
-                  <div>
-                    <span className="block font-black text-red-800 mb-1">現在のURL (window.location.href)</span>
-                    <div className="bg-white border border-red-100 p-2 rounded text-zinc-600 break-all font-mono">
-                      {window.location.href}
-                    </div>
-                  </div>
-                  <div>
-                    <span className="block font-black text-red-800 mb-1">リファラー (document.referrer)</span>
-                    <div className="bg-white border border-red-100 p-2 rounded text-zinc-600 break-all font-mono">
-                      {document.referrer || '(なし - No Referrer)'}
-                    </div>
-                  </div>
-                  <div className="col-span-full">
-                    <span className="block font-black text-red-800 mb-1">ユーザーエージェント</span>
-                    <div className="bg-white border border-red-100 p-2 rounded text-zinc-600 break-all font-mono">
-                      {navigator.userAgent}
-                    </div>
-                  </div>
-                </div>
-                <p className="text-[10px] text-red-700/80 mt-2 leading-relaxed">
-                  ※ はてなブログ等のリンクから飛んできた際、リファラーがトップページURL（例: <code>https://xxx.hatenablog.com/</code>）等に丸められていることがあります。<br/>
-                  その場合「方式B」を利用すると、元の個別記事URLではなくブログのトップページHTMLが取得されてしまい、一番上の記事が自動再生されてしまいます。<br/>
-                  これを回避し、確実に個別記事を読み込ませるには、「方式B」の欄に記載した <code>referrerpolicy="unsafe-url"</code> の付与を利用するか、あるいは一番確実な「方式C」の動的パラメータ自動付与方式をご利用ください。
-                </p>
-              </div>
-
-              {/* FAQ Box */}
-              <div className="p-4 bg-blue-50/50 border border-blue-100 rounded-xl flex gap-2.5 text-xs text-zinc-700 leading-relaxed font-normal">
-                <Blocks className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <span className="font-bold text-blue-900">シナリオ・キャラクター設定の連動について</span>
-                  <p>
-                    ブログ側から送られた会話ID (<code>***上司と部下***</code>など) に対して、アドベンチャー再生エンジンがあらかじめ定義された表情や背景画像の構成情報を自動的に読み込み、一致・適用させます。<br />
-                    「設定 (JSON)」タブからは、システムにあらかじめ登録されている演出設定（背景、イメージカラー、登場キャラクター、画像URL等）を一覧で確認することが可能です。
-                  </p>
                 </div>
               </div>
             </div>
@@ -1376,7 +1228,7 @@ export default function App() {
             <div className="bg-white p-8 rounded-2xl shadow-2xl flex flex-col items-center gap-5 max-w-sm w-full text-center border border-zinc-100 animate-fade-in">
               <div className="relative flex items-center justify-center">
                 <div className="w-16 h-16 border-4 border-emerald-100 border-t-emerald-600 rounded-full animate-spin"></div>
-                <Gamepad2 className="w-6 h-6 text-emerald-600 absolute animate-pulse" />
+                <Compass className="w-6 h-6 text-emerald-600 absolute animate-pulse" />
               </div>
               <div className="space-y-2">
                 <p className="text-base font-black text-zinc-900 tracking-tight">シナリオを読み込んでいます...</p>
@@ -1466,7 +1318,7 @@ export default function App() {
       </AnimatePresence>
 
       <footer className="bg-white border-t border-zinc-200 py-6 text-center text-xs text-zinc-400 mt-auto">
-        <p>© 2026 Blog Adventure Game Builder. All rights reserved.</p>
+        <p>© 2026 ADV Player. All rights reserved.</p>
       </footer>
     </div>
   );

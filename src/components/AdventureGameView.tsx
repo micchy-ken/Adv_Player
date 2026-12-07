@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { ParsedScenario, ScenarioConfig, DialogueItem, CharacterConfig } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
-import { Play, Pause, RotateCcw, Volume2, VolumeX, X, ChevronRight, CornerDownLeft, Eye, MessageSquare, FastForward, Gamepad2 } from 'lucide-react';
+import { Play, Pause, RotateCcw, Volume2, VolumeX, X, ChevronRight, CornerDownLeft, Eye, MessageSquare, FastForward, Compass } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 
@@ -1233,7 +1233,7 @@ export default function AdventureGameView({
               className="w-full max-w-sm space-y-7 bg-zinc-900/60 p-6 sm:p-8 rounded-3xl border border-white/5 shadow-2xl relative"
             >
               <div className="absolute -top-10 left-1/2 -translate-x-1/2 w-16 h-16 bg-emerald-600 rounded-2xl border-4 border-zinc-950 flex items-center justify-center shadow-lg animate-bounce">
-                <Gamepad2 className="w-8 h-8 text-white" />
+                <Compass className="w-8 h-8 text-white" />
               </div>
 
               <div className="space-y-2.5 pt-6">

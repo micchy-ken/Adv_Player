@@ -5,7 +5,7 @@
 
 import React, { useState } from 'react';
 import { ScenarioConfig, CharacterConfig } from '../types';
-import { Sliders, User, Image, Palette, Download, HelpCircle, Package, X, Sparkles, Check, FileImage, Layers, Zap } from 'lucide-react';
+import { Sliders, User, Image, Palette, Download, Package, X, Sparkles, Check, FileImage, Layers, Zap } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
 import { createOptimizedDataUrl } from '../utils/imageOptimizer';
 
@@ -515,24 +515,6 @@ export default function ScenarioManager({ scenarios, onUpdateScenarios }: Scenar
                   ))}
                 </div>
               )}
-            </div>
-
-            {/* Hint Box */}
-            <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-4 flex gap-2 text-xs text-zinc-600 items-start">
-              <HelpCircle className="w-5 h-5 text-blue-500 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <span className="font-bold text-zinc-800">ブログ内で作成キャラクターを呼び出す方法</span>
-                <p className="leading-relaxed">
-                  ブログ作成画面などで、シナリオブロック <code className="bg-zinc-100 font-mono text-[10px] px-1 py-0.5 rounded text-zinc-800">【{activeScenario.id}】</code> 内に、登場人物キーを書いてコロン (<code className="bg-zinc-100 font-mono text-[10px] px-0.5 py-0.5 rounded text-zinc-800">:</code>) で区切ります。
-                </p>
-                <div className="font-mono bg-white p-2 rounded-md border text-[10px] space-y-1">
-                  <div>【{activeScenario.id}】</div>
-                  {Object.keys(activeScenario.characters).slice(0, 2).map((key, i) => (
-                    <div key={key}>{key}: {i === 0 ? "おや、今日もブログを編集しているね！" : "はい！リアルタイムにシミュレートを検証しています。"}</div>
-                  ))}
-                  <div>【終了】</div>
-                </div>
-              </div>
             </div>
           </>
         ) : (
