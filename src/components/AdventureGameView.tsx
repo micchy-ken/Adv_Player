@@ -214,6 +214,52 @@ export default function AdventureGameView({
     }
   }, [scenario]);
 
+  // Keep screen awake via Screen Wake Lock API during cinemaMode until scenario finishes
+  useEffect(() => {
+    if (!cinemaMode || !isStarted || isEnded) return;
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+
+    let isCancelled = false;
+    let wakeLockSentinel: WakeLockSentinel | null = null;
+
+    const requestWakeLock = async () => {
+      if (isCancelled || document.visibilityState !== 'visible') return;
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (isCancelled) {
+          sentinel.release().catch(() => {});
+          return;
+        }
+        wakeLockSentinel = sentinel;
+        sentinel.addEventListener('release', () => {
+          if (wakeLockSentinel === sentinel) {
+            wakeLockSentinel = null;
+          }
+        });
+      } catch {
+        // Wake Lock may be rejected due to browser policy, low battery, or unsupported environment
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !wakeLockSentinel) {
+        requestWakeLock();
+      }
+    };
+
+    requestWakeLock();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      isCancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (wakeLockSentinel) {
+        wakeLockSentinel.release().catch(() => {});
+        wakeLockSentinel = null;
+      }
+    };
+  }, [cinemaMode, isStarted, isEnded]);
+
   // Prevent accidental quick double clicks/touches from instantly skipping ending screen
   useEffect(() => {
     if (isEnded) {
