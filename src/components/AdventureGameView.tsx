@@ -509,9 +509,9 @@ export default function AdventureGameView({
     setSegmentIndex(0);
   }, [currentIndex]);
 
-  // Close on ESC during start gate
+  // Close on ESC during start gate or in cinemaMode (where top icons are hidden)
   useEffect(() => {
-    if (isStarted) return;
+    if (isStarted && !cinemaMode) return;
     
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -521,7 +521,7 @@ export default function AdventureGameView({
     
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isStarted, onClose]);
+  }, [isStarted, cinemaMode, onClose]);
 
   // Preload asset images to ensure smooth transitions
   useEffect(() => {
@@ -705,18 +705,22 @@ export default function AdventureGameView({
       if (isNextDescription) return;
     }
 
+    const displayedText = (currentSegments[segmentIndex] || currentStep.text || '').replace(/\s+/g, '');
+    const excessChars = Math.max(0, displayedText.length - 25);
+    const dialogueWaitTime = Math.min(6500, 1800 + excessChars * 45);
+
     const waitTime =
       currentStep.type === 'click-wait'
         ? 1200
         : currentStep.type === 'scene-change' || currentStep.type === 'show-item'
           ? 2000
-          : 1800;
+          : dialogueWaitTime;
 
     const t = setTimeout(() => {
       handleNextRef.current();
     }, waitTime);
     return () => clearTimeout(t);
-  }, [isAutoplay, isTyping, currentIndex, segmentIndex, isStarted, isEnded, isSkip, currentStep, scenario.items]);
+  }, [isAutoplay, isTyping, currentIndex, segmentIndex, currentSegments, isStarted, isEnded, isSkip, currentStep, scenario.items]);
 
   // Advance story
   const handleNext = () => {
@@ -1286,8 +1290,8 @@ export default function AdventureGameView({
       </div>
 
       <div className="relative z-10 flex flex-col flex-1 w-full h-full overflow-hidden">
-        {/* Top Header Grid (Full vs Minimal Floating Bar) */}
-        {minimalUI ? (
+        {/* Top Header Grid (Hidden completely in cinemaMode; Minimal Floating Bar vs Full Header otherwise) */}
+        {cinemaMode ? null : minimalUI ? (
           <div
             className="absolute top-2.5 right-2.5 sm:top-3.5 sm:right-3.5 z-30 flex items-center gap-1 bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/10 rounded-full p-1 transition-opacity opacity-70 hover:opacity-100 shadow-lg"
             onClick={(e) => e.stopPropagation()}
