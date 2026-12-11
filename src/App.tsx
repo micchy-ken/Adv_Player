@@ -9,7 +9,13 @@ import { DEFAULT_BLOGS, DEFAULT_SCENARIOS } from './data/scenarios';
 import BlogEditor from './components/BlogEditor';
 import ScenarioManager from './components/ScenarioManager';
 import AdventureGameView from './components/AdventureGameView';
+import ShareLinkGenerator from './components/ShareLinkGenerator';
 import { parseBlogContent, extractEntryLinks } from './utils/parser';
+import {
+  extractNoteId,
+  getShareAppBaseUrl,
+  resolveStartupTargetUrl,
+} from './utils/urlCodec';
 import {
   ExternalPackEntry,
   fetchExternalPack,
@@ -283,7 +289,8 @@ export default function App() {
   const [selectedBlogId, setSelectedBlogId] = useState<string>(DEFAULT_BLOGS[0]?.id || '');
   const [activeTab, setActiveTab] = useState<'editor' | 'scenarios' | 'integration'>('editor');
   const [copiedText, setCopiedText] = useState(false);
-  const [integrationBlogUrl, setIntegrationBlogUrl] = useState('https://example.com/my-blog-post');
+  const [integrationBlogUrl, setIntegrationBlogUrl] = useState('');
+  const [lastFetchedUrl, setLastFetchedUrl] = useState('');
   const [integrationCinemaMode, setIntegrationCinemaMode] = useState(false);
   
   // Game state: when populated, shows the adventure game popup overlay over the whole screen
@@ -368,7 +375,9 @@ export default function App() {
   const [isReferrerMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const searchParams = new URLSearchParams(window.location.search);
-    const hasPlayerParams = searchParams.has('url') || 
+    const hasPlayerParams = searchParams.has('n') ||
+                            searchParams.has('u') ||
+                            searchParams.has('url') || 
                             searchParams.has('blog_url') || 
                             searchParams.has('auto') || 
                             searchParams.has('content') || 
@@ -432,11 +441,12 @@ export default function App() {
   const [detectedLinks, setDetectedLinks] = useState<{ url: string; title: string }[]>([]);
 
   const fetchScenarioFromUrl = async (blogUrlParam: string, isSecondaryAttempt: boolean = false) => {
-    let finalCleanUrl = blogUrlParam;
+    let finalCleanUrl = blogUrlParam.trim();
+    setLastFetchedUrl(finalCleanUrl);
     
     // Clean tracking & styling parameters that trigger mobile redirection in ameblo
     try {
-      const urlObj = new URL(blogUrlParam);
+      const urlObj = new URL(finalCleanUrl);
       if (urlObj.hostname.includes('ameblo.jp')) {
         const keysToRemove = ['frm_id', 'device_id', 'amba', 'gamp', 'amp', 'page', 'device'];
         keysToRemove.forEach(k => urlObj.searchParams.delete(k));
@@ -531,8 +541,9 @@ export default function App() {
         addLog(`[${sourceName}] 【警告】取得したHTMLにアクセス制限やエラー文言が含まれています。CORS規制やセキュリティ遮断の可能性があります。`);
       }
 
-      addLog(`[${sourceName}] ${isPlainText ? 'テキスト整形処理' : 'DOM本文抽出処理(extractTextFromHtml)'}を実行中...`);
-      const cleanText = isPlainText ? extractTextFromReaderOutput(content) : extractTextFromHtml(content);
+      const isJsonPayload = content.trim().startsWith('{') && content.includes('"body"');
+      addLog(`[${sourceName}] ${isPlainText || isJsonPayload ? 'テキスト整形処理' : 'DOM本文抽出処理(extractTextFromHtml)'}を実行中...`);
+      const cleanText = isPlainText || isJsonPayload ? extractTextFromReaderOutput(content) : extractTextFromHtml(content);
       
       const textSlice = cleanText.substring(0, 150).replace(/\s+/g, ' ');
       addLog(`[${sourceName}] 本文抽出完了。抽出サイズ: ${cleanText.length}文字。抽出先頭: "${textSlice}..."`);
@@ -581,8 +592,32 @@ export default function App() {
       }
     };
 
-    const noteKeyMatch = finalCleanUrl.match(/^https?:\/\/(?:www\.)?note\.com\/[^/]+\/n\/(n[a-zA-Z0-9]+)/i);
-    const noteKey = noteKeyMatch ? noteKeyMatch[1] : null;
+    const noteKey = extractNoteId(finalCleanUrl);
+    const isShorthandNoteUrl = Boolean(
+      noteKey && /^https?:\/\/(?:www\.)?note\.com\/(?:n\/|api\/v3\/notes\/)/i.test(finalCleanUrl)
+    );
+
+    const tryNoteApiViaJina = async (label: string): Promise<boolean> => {
+      if (!noteKey) return false;
+      try {
+        const noteApiUrl = `https://r.jina.ai/https://note.com/api/v3/notes/${noteKey}`;
+        addLog(`[${label}] note.com 専用API (r.jina.ai経由) で記事本文を取得します...`);
+        addLog(`プロキシーURL: ${noteApiUrl}`);
+
+        const proxyRes = await fetchWithTimeout(noteApiUrl, { cache: 'no-store' }, 8000);
+        addLog(`note.com API 応答: HTTP ${proxyRes.status}`);
+
+        if (proxyRes.ok) {
+          const textContent = await proxyRes.text();
+          if (tryParsingContent(textContent, `${label}:noteAPI(jina)`, true)) return true;
+        } else {
+          addLog(`note.com API がエラーを返しました。HTTP ${proxyRes.status}`);
+        }
+      } catch (e: any) {
+        addLog(`[${label} 失敗] note.com API からのエラー: ${e.message || e}`);
+      }
+      return false;
+    };
 
     // --- PHASE 1: METHOD 1 (Server-side PC Proxy) ---
     try {
@@ -629,6 +664,11 @@ export default function App() {
       addLog(`[方法2 失敗] ダイレクトフェッチがCORSポリシーまたは接続制限によりブロックされました。理由: ${directError.message || directError}`);
     }
 
+    // For shorthand ?n= / note.com/n/{id} URLs, try note.com JSON API before defuddle.md
+    if (isShorthandNoteUrl) {
+      if (await tryNoteApiViaJina('方法3(優先)')) return;
+    }
+
     // --- PHASE 3: METHOD 3 (CORS Reader Proxy: defuddle.md) ---
     try {
       const strippedUrl = finalCleanUrl.replace(/^https?:\/\//, '');
@@ -650,24 +690,8 @@ export default function App() {
     }
 
     // --- PHASE 4: METHOD 4 (note.com Dedicated JSON API via r.jina.ai) ---
-    if (noteKey) {
-      try {
-        const noteApiUrl = `https://r.jina.ai/https://note.com/api/v3/notes/${noteKey}`;
-        addLog(`[方法4] note.com 専用API (r.jina.ai経由) で記事本文を取得します...`);
-        addLog(`プロキシーURL: ${noteApiUrl}`);
-
-        const proxyRes = await fetchWithTimeout(noteApiUrl, { cache: 'no-store' }, 8000);
-        addLog(`note.com API 応答: HTTP ${proxyRes.status}`);
-
-        if (proxyRes.ok) {
-          const textContent = await proxyRes.text();
-          if (tryParsingContent(textContent, "方法4:noteAPI(jina)", true)) return;
-        } else {
-          addLog(`note.com API がエラーを返しました。HTTP ${proxyRes.status}`);
-        }
-      } catch (e: any) {
-        addLog(`[方法4 失敗] note.com API からのエラー: ${e.message || e}`);
-      }
+    if (noteKey && !isShorthandNoteUrl) {
+      if (await tryNoteApiViaJina('方法4')) return;
     }
 
     // --- PHASE 5: METHOD 5 (Universal CORS Reader Proxy: r.jina.ai) ---
@@ -788,11 +812,20 @@ export default function App() {
         setIsLoadingUrl(false);
       }
 
-      // B. Load from external Blog URL (if CORS permits or utilizing free proxy fallback)
-      let blogUrlParam = searchParams.get('url') || searchParams.get('blog_url') || searchParams.get('utm_source') || searchParams.get('ref') || searchParams.get('source');
-      if (blogUrlParam) {
-        const extractedUrl = blogUrlParam.match(/https?:\/\/[^\s]+/);
-        if (extractedUrl) blogUrlParam = extractedUrl[0];
+      // B. Load from external Blog URL with priority: ?n= (note ID) > ?u= (URL-safe Base64) > ?url= (legacy)
+      const resolvedStartup = resolveStartupTargetUrl(searchParams);
+      if (resolvedStartup.error) {
+        addLog(`起動URLパラメータ解析エラー: ${resolvedStartup.error}`);
+        setUrlFetchError(resolvedStartup.error);
+        setIsLoadingUrl(false);
+        return;
+      }
+
+      let blogUrlParam: string | null = resolvedStartup.url;
+      if (blogUrlParam && resolvedStartup.source === 'n') {
+        addLog(`note記事ID短縮パラメータ (?n=${resolvedStartup.noteId}) を展開: ${blogUrlParam}`);
+      } else if (blogUrlParam && resolvedStartup.source === 'u') {
+        addLog(`URLセーフBase64パラメータ (?u=...) をUTF-8デコードしました: ${blogUrlParam}`);
       }
       
       // Load from Referrer optionally (if ?auto=1 is passed, useful for transitions from external blogs)
@@ -970,8 +1003,8 @@ export default function App() {
     }
   };
 
-  // Generate dynamic embeddable script for foreign blog owners
-  const currentAppURL = "https://towaz-pfs.github.io/Adv_Player/";
+  // Generate dynamic embeddable script and share links (defaults to https://towaz-pfs.github.io/VisuNov/)
+  const currentAppURL = getShareAppBaseUrl();
   
   const iframeIntegrationCode = `<iframe 
   src="${currentAppURL}" 
@@ -1000,7 +1033,6 @@ export default function App() {
 </script>`;
 
   const cinemaQuerySuffix = integrationCinemaMode ? '&mode=cinema' : '';
-  const directLinkUrl = `${currentAppURL}?url=${encodeURIComponent(integrationBlogUrl)}${cinemaQuerySuffix}`;
 
   const handleCopy = (textToCopy: string) => {
     navigator.clipboard.writeText(textToCopy);
@@ -1127,7 +1159,8 @@ export default function App() {
                   <button
                     onClick={() => {
                       setUrlFetchError(null);
-                      fetchScenarioFromUrl(integrationBlogUrl);
+                      const retryTarget = lastFetchedUrl || integrationBlogUrl;
+                      if (retryTarget) fetchScenarioFromUrl(retryTarget);
                     }}
                     className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition-all cursor-pointer inline-flex items-center justify-center gap-1"
                   >
@@ -1272,6 +1305,11 @@ export default function App() {
               setSelectedBlogId(sampleId);
             }}
             scenarios={scenarios}
+            shareArticleUrl={integrationBlogUrl}
+            onShareArticleUrlChange={setIntegrationBlogUrl}
+            appBaseUrl={currentAppURL}
+            cinemaQuerySuffix={cinemaQuerySuffix}
+            onTestFetchUrl={fetchScenarioFromUrl}
           />
         )}
         
@@ -1376,50 +1414,19 @@ export default function App() {
                   <span className="text-xs font-bold text-zinc-700">記事のURLをパラメータとして引き渡す方法</span>
                 </div>
                 <p className="text-xs text-zinc-650/90 leading-relaxed font-semibold">
-                  別画面でゲームを独立起動したい場合、URLのクエリパラメータ「<code>?url=ブログ記事URL</code>」のような形式を指定して遷移・リダイレクトさせます。<br />
-                  Adv_Player が自動でターゲットリンク先のテキストを解析し、CORSを自動回避(AllOriginsプロキシなど)しながら会話劇を構築します。
+                  別画面でゲームを独立起動したい場合、URLのクエリパラメータにリッチカード対応の「<code>?u=Base64文字列</code>」、note記事ID短縮の「<code>?n=記事ID</code>」、または従来の「<code>?url=ブログ記事URL</code>」を指定して遷移させます。<br />
+                  自動でターゲットリンク先のテキストを解析し、会話劇を構築します。
                 </p>
 
                 {/* Live Link generator */}
-                <div className="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
-                  <div>
-                    <label className="block text-[10px] font-black uppercase text-zinc-400 mb-1">
-                      連携させたい実際のブログ記事 URL
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="url"
-                        value={integrationBlogUrl}
-                        onChange={(e) => setIntegrationBlogUrl(e.target.value)}
-                        className="flex-1 text-xs px-3 py-2 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-500 bg-zinc-50 focus:bg-white"
-                        placeholder="https://myblogsite.com/life-strategy"
-                      />
-                      <button
-                        onClick={() => fetchScenarioFromUrl(integrationBlogUrl)}
-                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer flex items-center gap-1.5 shrink-0"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>テスト読込</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className="block text-[10px] font-black uppercase text-zinc-400 mb-1">
-                      生成されたリダイレクト用リンク (クリックでコピー)
-                    </span>
-                    <div className="bg-zinc-50 p-2.5 rounded-lg border font-mono text-[11px] text-zinc-700 break-all flex items-center justify-between gap-4">
-                      <span className="select-all flex-1 line-clamp-1">{directLinkUrl}</span>
-                      <button
-                        onClick={() => handleCopy(directLinkUrl)}
-                        className="p-1.5 hover:bg-zinc-200 rounded text-zinc-500 transition-all shrink-0 cursor-pointer"
-                        title="URLをコピー"
-                      >
-                        <Copy className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <ShareLinkGenerator
+                  articleUrl={integrationBlogUrl}
+                  onArticleUrlChange={setIntegrationBlogUrl}
+                  appBaseUrl={currentAppURL}
+                  cinemaQuerySuffix={cinemaQuerySuffix}
+                  onTestFetch={fetchScenarioFromUrl}
+                  variant="integration"
+                />
               </div>
 
               {/* Method B: Referrer auto-read */}
@@ -1594,7 +1601,8 @@ export default function App() {
                 <button
                   onClick={() => {
                     setUrlFetchError(null);
-                    fetchScenarioFromUrl(integrationBlogUrl);
+                    const retryTarget = lastFetchedUrl || integrationBlogUrl;
+                    if (retryTarget) fetchScenarioFromUrl(retryTarget);
                   }}
                   className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-md inline-flex items-center justify-center gap-1"
                 >

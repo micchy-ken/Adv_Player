@@ -82,7 +82,7 @@ async function startServer() {
     console.log(`[Proxy] Resilient fetch chain initiated for: ${targetUrl}`);
 
     // Strategy 0: Fast path for note.com articles via public JSON API
-    const noteMatch = targetUrl.match(/^https?:\/\/(?:www\.)?note\.com\/[^/]+\/n\/(n[a-zA-Z0-9]+)/i);
+    const noteMatch = targetUrl.match(/^https?:\/\/(?:www\.)?note\.com\/(?:(?:[^/?#]+\/)?n\/|api\/v3\/notes\/)(n?[a-zA-Z0-9]+)/i);
     if (noteMatch) {
       const tNote = Date.now();
       try {

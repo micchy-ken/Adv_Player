@@ -7,6 +7,7 @@ import React, { useMemo } from 'react';
 import { BlogItem, ParsedScenario, ScenarioConfig } from '../types';
 import { parseBlogContent } from '../utils/parser';
 import { FileText, Play, Plus, BookOpen, AlertCircle, Layout, HelpCircle, RotateCcw } from 'lucide-react';
+import ShareLinkGenerator from './ShareLinkGenerator';
 
 interface BlogEditorProps {
   blogs: BlogItem[];
@@ -17,6 +18,11 @@ interface BlogEditorProps {
   onPlayScenario: (scenario: ParsedScenario) => void;
   onLoadSample: (sampleId: string) => void;
   scenarios: Record<string, ScenarioConfig>;
+  shareArticleUrl: string;
+  onShareArticleUrlChange: (url: string) => void;
+  appBaseUrl: string;
+  cinemaQuerySuffix: string;
+  onTestFetchUrl: (url: string) => void;
 }
 
 export default function BlogEditor({
@@ -27,7 +33,12 @@ export default function BlogEditor({
   onCreateBlog,
   onPlayScenario,
   onLoadSample,
-  scenarios
+  scenarios,
+  shareArticleUrl,
+  onShareArticleUrlChange,
+  appBaseUrl,
+  cinemaQuerySuffix,
+  onTestFetchUrl,
 }: BlogEditorProps) {
   const currentBlog = useMemo(() => {
     return blogs.find((b) => b.id === selectedBlogId) || blogs[0];
@@ -40,6 +51,16 @@ export default function BlogEditor({
 
   return (
     <div className="max-w-4xl mx-auto flex flex-col gap-6 p-4 md:p-6" id="blog-editor-root">
+      {/* Top-screen Playback Link Generator (?u= Base64, ?url=, ?n=) */}
+      <ShareLinkGenerator
+        articleUrl={shareArticleUrl}
+        onArticleUrlChange={onShareArticleUrlChange}
+        appBaseUrl={appBaseUrl}
+        cinemaQuerySuffix={cinemaQuerySuffix}
+        onTestFetch={onTestFetchUrl}
+        variant="top"
+      />
+
       {/* Editor & Scenario Play Area */}
       <div className="flex flex-col gap-6 bg-white border border-zinc-200 rounded-2xl p-5 md:p-8 shadow-sm" id="blog-editor-main">
         {currentBlog ? (
