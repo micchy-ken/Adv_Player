@@ -81,6 +81,29 @@ async function startServer() {
 
     console.log(`[Proxy] Resilient fetch chain initiated for: ${targetUrl}`);
 
+    // Strategy 0: Fast path for note.com articles via public JSON API
+    const noteMatch = targetUrl.match(/^https?:\/\/(?:www\.)?note\.com\/[^/]+\/n\/(n[a-zA-Z0-9]+)/i);
+    if (noteMatch) {
+      const tNote = Date.now();
+      try {
+        const noteApiUrl = `https://note.com/api/v3/notes/${noteMatch[1]}`;
+        logs.push(`[Proxy] Strategy 0: note.com API Fetch beginning (${noteApiUrl})...`);
+        const response = await fetchWithTimeout(noteApiUrl, { headers: { ...headers, Accept: "application/json" }, method: "GET" }, 4000);
+        logs.push(`[Proxy] Strategy 0 responded with HTTP ${response.status}`);
+        if (response.ok) {
+          const data = await response.json();
+          const bodyHtml = data?.data?.body;
+          if (typeof bodyHtml === "string" && bodyHtml.trim().length > 0) {
+            const html = `<!doctype html><html><body>${bodyHtml}</body></html>`;
+            logs.push(`[Proxy] Strategy 0 succeeded! Loaded ${html.length} chars in ${Date.now() - tNote}ms`);
+            return res.json({ success: true, html, logs });
+          }
+        }
+      } catch (e: any) {
+        logs.push(`[Proxy] Strategy 0 failed/timed out in ${Date.now() - tNote}ms. Error: ${e.message || e}`);
+      }
+    }
+
     // Strategy 1: Direct fetch with Desktop User-Agent
     const t0 = Date.now();
     try {
@@ -100,20 +123,19 @@ async function startServer() {
       logs.push(`[Proxy] Strategy 1 failed/timed out in ${Date.now() - t0}ms. Error: ${e.message || e}`);
     }
 
-    // Strategy 2: Fetch via corsproxy.io on server-side
+    // Strategy 2: Fetch via defuddle.md on server-side
     const t1 = Date.now();
     try {
-      logs.push(`[Proxy] Strategy 2: corsproxy.io Fetch beginning...`);
-      const corsProxyUrl = `https://corsproxy.io/?url=${encodeURIComponent(targetUrl)}`;
-      const response = await fetchWithTimeout(corsProxyUrl, { headers, method: "GET" }, 4000);
+      logs.push(`[Proxy] Strategy 2: defuddle.md Fetch beginning...`);
+      const defuddleUrl = `https://defuddle.md/${targetUrl.replace(/^https?:\/\//, "")}`;
+      const response = await fetchWithTimeout(defuddleUrl, { method: "GET" }, 5000);
       logs.push(`[Proxy] Strategy 2 responded with HTTP ${response.status}`);
       if (response.ok) {
-        const html = await response.text();
-        if (html && html.trim().length > 500) {
-          logs.push(`[Proxy] Strategy 2 succeeded! Loaded ${html.length} chars in ${Date.now() - t1}ms`);
-          return res.json({ success: true, html, logs });
-        } else {
-          logs.push(`[Proxy] Strategy 2 returned short content (${html?.length || 0} chars).`);
+        const text = await response.text();
+        if (text && text.trim().length > 100) {
+          const cleaned = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+          logs.push(`[Proxy] Strategy 2 succeeded! Loaded ${cleaned.length} chars in ${Date.now() - t1}ms`);
+          return res.json({ success: true, html: `<!doctype html><html><body><pre>${cleaned.replace(/</g, "&lt;")}</pre></body></html>`, logs });
         }
       }
     } catch (e: any) {

@@ -329,22 +329,66 @@ export default function App() {
 
     addLog(`キャッシュバスター（クエリ末尾のタイムスタンプ）を追加: ${cleanFetchUrl}`);
 
-    const tryParsingContent = (html: string, sourceName: string): boolean => {
-      if (!html || html.trim().length === 0) {
-        addLog(`[${sourceName}] 警告: 取得したHTMLが空でした。`);
+    const fetchWithTimeout = async (url: string, options: RequestInit = {}, timeoutMs = 8000) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const extractTextFromReaderOutput = (rawText: string): string => {
+      let text = rawText.trim();
+
+      // Strip Jina Reader header ("Title: ...\nURL Source: ...\nMarkdown Content:\n")
+      const markdownMarker = 'Markdown Content:';
+      const markerIdx = text.indexOf(markdownMarker);
+      if (markerIdx !== -1 && markerIdx < 500) {
+        text = text.slice(markerIdx + markdownMarker.length).trim();
+      }
+
+      // Strip YAML frontmatter (used by defuddle.md: ---\n...\n---)
+      if (text.startsWith('---')) {
+        const fmMatch = text.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/);
+        if (fmMatch) {
+          text = text.slice(fmMatch[0].length).trim();
+        }
+      }
+
+      // If response is note.com API JSON payload ({"data": {"body": "<p>..."}})
+      if (text.startsWith('{') && text.includes('"body"')) {
+        try {
+          const parsed = JSON.parse(text);
+          const bodyHtml = parsed?.data?.body || parsed?.body;
+          if (typeof bodyHtml === 'string' && bodyHtml.length > 0) {
+            return extractTextFromHtml(`<body>${bodyHtml}</body>`);
+          }
+        } catch {
+          // Fall through to plain text handling
+        }
+      }
+
+      return text.replace(/&nbsp;/g, ' ').replace(/\u00A0/g, ' ');
+    };
+
+    const tryParsingContent = (content: string, sourceName: string, isPlainText: boolean = false): boolean => {
+      if (!content || content.trim().length === 0) {
+        addLog(`[${sourceName}] 警告: 取得したデータが空でした。`);
         return false;
       }
       
-      const displaySlice = html.substring(0, 150).replace(/\s+/g, ' ');
-      addLog(`[${sourceName}] HTML取得成功。サイズ: ${html.length}文字。先頭部分: "${displaySlice}..."`);
+      const displaySlice = content.substring(0, 150).replace(/\s+/g, ' ');
+      addLog(`[${sourceName}] 取得成功。サイズ: ${content.length}文字。先頭部分: "${displaySlice}..."`);
       
       // Detect router blocks, typical carrier filtering or local block pages served as status 200
-      if (html.includes('アクセス制限') || html.includes('アクセスが制限') || html.includes('Blocked') || html.includes('Forbidden') || html.includes('403 Forbidden') || html.includes('接続制限')) {
+      if (!isPlainText && (content.includes('アクセス制限') || content.includes('アクセスが制限') || content.includes('Blocked') || content.includes('Forbidden') || content.includes('403 Forbidden') || content.includes('接続制限'))) {
         addLog(`[${sourceName}] 【警告】取得したHTMLにアクセス制限やエラー文言が含まれています。CORS規制やセキュリティ遮断の可能性があります。`);
       }
 
-      addLog(`[${sourceName}] DOM本文抽出処理(extractTextFromHtml)を実行中...`);
-      const cleanText = extractTextFromHtml(html);
+      addLog(`[${sourceName}] ${isPlainText ? 'テキスト整形処理' : 'DOM本文抽出処理(extractTextFromHtml)'}を実行中...`);
+      const cleanText = isPlainText ? extractTextFromReaderOutput(content) : extractTextFromHtml(content);
       
       const textSlice = cleanText.substring(0, 150).replace(/\s+/g, ' ');
       addLog(`[${sourceName}] 本文抽出完了。抽出サイズ: ${cleanText.length}文字。抽出先頭: "${textSlice}..."`);
@@ -361,35 +405,40 @@ export default function App() {
         addLog(`[${sourceName}] パース警告: 抽出した本文テキスト内に【タイトル】などのシナリオ構文が見つかりませんでした。`);
         
         // Scan for potential post Links to help users navigate on top/list pages!
-        const links = extractEntryLinks(html, blogUrlParam);
-        if (links && links.length > 0) {
-          setDetectedLinks(links);
-          addLog(`[${sourceName}] 【情報】ブログのトップページ、一覧ページ、またはリファラーが削られたトップが指定された可能性があります。個別記事URLを ${links.length} 件検出しました。`);
-          
-          if (!isSecondaryAttempt) {
-            const newestLink = links[0];
-            addLog(`[自動フォールバック検出] リファラー等によりトップドメイン経由でアクセスされました。最新の個別記事「${newestLink.title}」をノークリックで自動的に二次フェッチします...`);
+        if (!isPlainText) {
+          const links = extractEntryLinks(content, blogUrlParam);
+          if (links && links.length > 0) {
+            setDetectedLinks(links);
+            addLog(`[${sourceName}] 【情報】ブログのトップページ、一覧ページ、またはリファラーが削られたトップが指定された可能性があります。個別記事URLを ${links.length} 件検出しました。`);
             
-            // Set integration URL to the target URL so UI stays synchronized nicely
-            setIntegrationBlogUrl(newestLink.url);
-            
-            // Push candidate URL parameter to browser history for native refreshing to work seamlessly
-            try {
-              const newUrl = new URL(window.location.href);
-              newUrl.searchParams.set('url', newestLink.url);
-              window.history.pushState({}, '', newUrl.toString());
-            } catch(e) {}
+            if (!isSecondaryAttempt) {
+              const newestLink = links[0];
+              addLog(`[自動フォールバック検出] リファラー等によりトップドメイン経由でアクセスされました。最新の個別記事「${newestLink.title}」をノークリックで自動的に二次フェッチします...`);
+              
+              // Set integration URL to the target URL so UI stays synchronized nicely
+              setIntegrationBlogUrl(newestLink.url);
+              
+              // Push candidate URL parameter to browser history for native refreshing to work seamlessly
+              try {
+                const newUrl = new URL(window.location.href);
+                newUrl.searchParams.set('url', newestLink.url);
+                window.history.pushState({}, '', newUrl.toString());
+              } catch(e) {}
 
-            // Direct non-blocking secondary trigger of fetchScenarioFromUrl inside a safe task trigger
-            setTimeout(() => {
-              fetchScenarioFromUrl(newestLink.url, true);
-            }, 600);
-            return true;
+              // Direct non-blocking secondary trigger of fetchScenarioFromUrl inside a safe task trigger
+              setTimeout(() => {
+                fetchScenarioFromUrl(newestLink.url, true);
+              }, 600);
+              return true;
+            }
           }
         }
         return false;
       }
     };
+
+    const noteKeyMatch = finalCleanUrl.match(/^https?:\/\/(?:www\.)?note\.com\/[^/]+\/n\/(n[a-zA-Z0-9]+)/i);
+    const noteKey = noteKeyMatch ? noteKeyMatch[1] : null;
 
     // --- PHASE 1: METHOD 1 (Server-side PC Proxy) ---
     try {
@@ -397,7 +446,7 @@ export default function App() {
       addLog(`[方法1] サーバーサイド PC User-Agent プロキシを呼び出します...`);
       addLog(`プロキシ転送先エンドポイント: ${localProxyUrl}`);
       
-      const response = await fetch(localProxyUrl, { cache: 'no-store' });
+      const response = await fetchWithTimeout(localProxyUrl, { cache: 'no-store' }, 5000);
       addLog(`プロキシサーバーが HTTP ステータス ${response.status} で応答しました。`);
       
       if (response.ok) {
@@ -423,7 +472,7 @@ export default function App() {
     // --- PHASE 2: METHOD 2 (Direct Client Fetch) ---
     try {
       addLog(`[方法2] クライアント側ダイレクトフェッチを試行します (CORS制限の解除確認)...`);
-      const directRes = await fetch(cleanFetchUrl, { cache: 'no-store' });
+      const directRes = await fetchWithTimeout(cleanFetchUrl, { cache: 'no-store' }, 5000);
       addLog(`ダイレクトフェッチ応答: HTTPステータス: ${directRes.status}`);
       
       if (directRes.ok) {
@@ -436,66 +485,107 @@ export default function App() {
       addLog(`[方法2 失敗] ダイレクトフェッチがCORSポリシーまたは接続制限によりブロックされました。理由: ${directError.message || directError}`);
     }
 
-    // --- PHASE 3: METHOD 3 (Public High-speed Proxy: corsproxy.io) ---
+    // --- PHASE 3: METHOD 3 (CORS Reader Proxy: defuddle.md) ---
     try {
-      addLog(`[方法3] 超高速パブリックCORSプロキシ (corsproxy.io) 経由で取得を試みます...`);
-      const pUrl = `https://corsproxy.io/?url=${encodeURIComponent(cleanFetchUrl)}`;
-      addLog(`プロキシーURL: ${pUrl}`);
+      const strippedUrl = finalCleanUrl.replace(/^https?:\/\//, '');
+      const defuddleUrl = `https://defuddle.md/${strippedUrl}`;
+      addLog(`[方法3] CORS対応リーダープロキシ (defuddle.md) 経由で取得を試みます...`);
+      addLog(`プロキシーURL: ${defuddleUrl}`);
       
-      const proxyRes = await fetch(pUrl, { cache: 'no-store' });
-      addLog(`corsproxy.io 応答: HTTP ${proxyRes.status}`);
+      const proxyRes = await fetchWithTimeout(defuddleUrl, { cache: 'no-store' }, 8000);
+      addLog(`defuddle.md 応答: HTTP ${proxyRes.status}`);
       
       if (proxyRes.ok) {
-        const htmlContent = await proxyRes.text();
-        if (tryParsingContent(htmlContent, "方法3:corsproxy")) return;
+        const markdownContent = await proxyRes.text();
+        if (tryParsingContent(markdownContent, "方法3:defuddle.md", true)) return;
       } else {
-        addLog(`corsproxy.io がエラーを返しました。HTTP ${proxyRes.status}`);
+        addLog(`defuddle.md がエラーを返しました。HTTP ${proxyRes.status}`);
       }
     } catch (e: any) {
-      addLog(`[方法3 失敗] corsproxy.io からのエラー: ${e.message || e}`);
+      addLog(`[方法3 失敗] defuddle.md からのエラー: ${e.message || e}`);
     }
 
-    // --- PHASE 4: METHOD 4 (Public Proxy: codetabs.com) ---
+    // --- PHASE 4: METHOD 4 (note.com Dedicated JSON API via r.jina.ai) ---
+    if (noteKey) {
+      try {
+        const noteApiUrl = `https://r.jina.ai/https://note.com/api/v3/notes/${noteKey}`;
+        addLog(`[方法4] note.com 専用API (r.jina.ai経由) で記事本文を取得します...`);
+        addLog(`プロキシーURL: ${noteApiUrl}`);
+
+        const proxyRes = await fetchWithTimeout(noteApiUrl, { cache: 'no-store' }, 8000);
+        addLog(`note.com API 応答: HTTP ${proxyRes.status}`);
+
+        if (proxyRes.ok) {
+          const textContent = await proxyRes.text();
+          if (tryParsingContent(textContent, "方法4:noteAPI(jina)", true)) return;
+        } else {
+          addLog(`note.com API がエラーを返しました。HTTP ${proxyRes.status}`);
+        }
+      } catch (e: any) {
+        addLog(`[方法4 失敗] note.com API からのエラー: ${e.message || e}`);
+      }
+    }
+
+    // --- PHASE 5: METHOD 5 (Universal CORS Reader Proxy: r.jina.ai) ---
     try {
-      addLog(`[方法4] 汎用CORSプロキシ (codetabs.com) を使ったクライアント側迂回を試みます...`);
+      const jinaUrl = `https://r.jina.ai/${finalCleanUrl}`;
+      addLog(`[方法5] 汎用CORSリーダープロキシ (r.jina.ai) 経由で取得を試みます...`);
+      addLog(`プロキシーURL: ${jinaUrl}`);
+      
+      const proxyRes = await fetchWithTimeout(jinaUrl, { cache: 'no-store' }, 10000);
+      addLog(`r.jina.ai 応答: HTTP ${proxyRes.status}`);
+      
+      if (proxyRes.ok) {
+        const markdownContent = await proxyRes.text();
+        if (tryParsingContent(markdownContent, "方法5:r.jina.ai", true)) return;
+      } else {
+        addLog(`r.jina.ai がエラーを返しました。HTTP ${proxyRes.status}`);
+      }
+    } catch (e: any) {
+      addLog(`[方法5 失敗] r.jina.ai からのエラー: ${e.message || e}`);
+    }
+
+    // --- PHASE 6: METHOD 6 (Backup HTML Proxy: codetabs.com) ---
+    try {
+      addLog(`[方法6] 汎用CORSプロキシ (codetabs.com) を使ったクライアント側迂回を試みます...`);
       const pUrl = `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanFetchUrl)}`;
       addLog(`プロキシーURL: ${pUrl}`);
       
-      const proxyRes = await fetch(pUrl, { cache: 'no-store' });
+      const proxyRes = await fetchWithTimeout(pUrl, { cache: 'no-store' }, 6000);
       addLog(`codetabs.com 応答: HTTP ${proxyRes.status}`);
       
       if (proxyRes.ok) {
         const htmlContent = await proxyRes.text();
-        if (tryParsingContent(htmlContent, "方法4:codetabs")) return;
+        if (tryParsingContent(htmlContent, "方法6:codetabs")) return;
       } else {
         addLog(`codetabs.com がエラーを返しました。HTTP ${proxyRes.status}`);
       }
     } catch (e: any) {
-      addLog(`[方法4 失敗] codetabs.com からのエラー: ${e.message || e}`);
+      addLog(`[方法6 失敗] codetabs.com からのエラー: ${e.message || e}`);
     }
 
-    // --- PHASE 5: METHOD 5 (Backup Public Proxy: allorigins.win) ---
+    // --- PHASE 7: METHOD 7 (Backup HTML Proxy: allorigins.win) ---
     try {
-      addLog(`[方法5] 最終バックアッププロキシ (allorigins.win) を使った迂回を試みます...`);
+      addLog(`[方法7] 最終バックアッププロキシ (allorigins.win) を使った迂回を試みます...`);
       const corsProxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(cleanFetchUrl)}&_=${Date.now()}`;
       addLog(`フェッチ先: ${corsProxyUrl}`);
       
-      const response = await fetch(corsProxyUrl, { cache: 'no-store' });
+      const response = await fetchWithTimeout(corsProxyUrl, { cache: 'no-store' }, 6000);
       addLog(`allorigins.win 応答: HTTP ${response.status}`);
       
       if (response.ok) {
         const data = await response.json();
         const htmlContent = data.contents;
-        if (tryParsingContent(htmlContent, "方法5:allorigins")) return;
+        if (tryParsingContent(htmlContent, "方法7:allorigins")) return;
       } else {
         addLog(`alloriginsプロキシサーバーがエラーを返しました。HTTP: ${response.status}`);
       }
     } catch (err: any) {
-      addLog(`[方法5 失敗] パブリックCORSプロキシも動作しません。理由: ${err.message || err}`);
+      addLog(`[方法7 失敗] パブリックCORSプロキシも動作しません。理由: ${err.message || err}`);
     }
 
     // --- UNABLE TO FETCH CONTEXTS (FATAL) ---
-    setUrlFetchError("ブログの自動抽出に完全に失敗しました。ブログ（はてなブログ、アメブロなど）に記述されている【タイトル】などのアドベンチャータグ定義が、全角括弧で正しく定義されているかご確認ください。また、手動で記事テキストをコピーして「記事の下書き編集」に貼り付けてテストすることも可能です。");
+    setUrlFetchError("ブログの自動抽出に完全に失敗しました。ブログ（note、はてなブログ、アメブロなど）に記述されている【タイトル】などのアドベンチャータグ定義が、全角括弧で正しく定義されているかご確認ください。また、手動で記事テキストをコピーして「メイン画面」に貼り付けてテストすることも可能です。");
     setIsLoadingUrl(false);
   };
 
