@@ -45,6 +45,7 @@ export function decodeUrlSafeBase64(encoded: string): string {
 /**
  * Extract note.com article ID from:
  * - https://note.com/{user}/n/{id}
+ * - https://note.com/notes/{id}
  * - https://note.com/n/{id}
  * - https://note.com/api/v3/notes/{id}
  */
@@ -52,13 +53,15 @@ export function extractNoteId(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
   const match = trimmed.match(
-    /^https?:\/\/(?:www\.)?note\.com\/(?:(?:[^/?#]+\/)?n\/|api\/v3\/notes\/)(n?[a-zA-Z0-9]+)/i
+    /^https?:\/\/(?:www\.)?note\.com\/(?:(?:[^/?#]+\/)?n\/|notes\/|api\/v3\/notes\/)(n?[a-zA-Z0-9]+)/i
   );
   return match ? match[1] : null;
 }
 
 /**
- * Resolve a ?n= query parameter value into a canonical note.com article URL.
+ * Resolve a ?n= query parameter value into note.com's official ID redirect URL (https://note.com/notes/{id}).
+ * Note: https://note.com/n/{id} without a username returns 404, whereas https://note.com/notes/{id}
+ * returns HTTP 301 to https://note.com/{user}/n/{id}.
  */
 export function resolveNoteIdToUrl(rawNoteId: string): { noteId: string; url: string } | null {
   const trimmed = rawNoteId.trim();
@@ -67,13 +70,13 @@ export function resolveNoteIdToUrl(rawNoteId: string): { noteId: string; url: st
   // If a full note.com URL was accidentally passed into ?n=, extract the ID cleanly
   const fromUrl = extractNoteId(trimmed);
   if (fromUrl) {
-    return { noteId: fromUrl, url: `https://note.com/n/${fromUrl}` };
+    return { noteId: fromUrl, url: `https://note.com/notes/${fromUrl}` };
   }
 
   // Otherwise validate as a clean note article ID (alphanumeric/underscore/hyphen)
   const sanitized = trimmed.replace(/^\/+|\/+$/g, '');
   if (/^[a-zA-Z0-9_-]+$/.test(sanitized)) {
-    return { noteId: sanitized, url: `https://note.com/n/${sanitized}` };
+    return { noteId: sanitized, url: `https://note.com/notes/${sanitized}` };
   }
 
   return null;

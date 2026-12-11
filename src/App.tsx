@@ -593,8 +593,8 @@ export default function App() {
     };
 
     const noteKey = extractNoteId(finalCleanUrl);
-    const isShorthandNoteUrl = Boolean(
-      noteKey && /^https?:\/\/(?:www\.)?note\.com\/(?:n\/|api\/v3\/notes\/)/i.test(finalCleanUrl)
+    const isNoteApiOrShortUrl = Boolean(
+      noteKey && /^https?:\/\/(?:www\.)?note\.com\/(?:n\/|notes\/|api\/v3\/notes\/)/i.test(finalCleanUrl)
     );
 
     const tryNoteApiViaJina = async (label: string): Promise<boolean> => {
@@ -664,15 +664,14 @@ export default function App() {
       addLog(`[方法2 失敗] ダイレクトフェッチがCORSポリシーまたは接続制限によりブロックされました。理由: ${directError.message || directError}`);
     }
 
-    // For shorthand ?n= / note.com/n/{id} URLs, try note.com JSON API before defuddle.md
-    if (isShorthandNoteUrl) {
-      if (await tryNoteApiViaJina('方法3(優先)')) return;
-    }
-
     // --- PHASE 3: METHOD 3 (CORS Reader Proxy: defuddle.md) ---
     try {
-      const strippedUrl = finalCleanUrl.replace(/^https?:\/\//, '');
-      const defuddleUrl = `https://defuddle.md/${strippedUrl}`;
+      // For note.com shorthand or API URLs, use note.com/notes/{id} which 301-redirects cleanly to the article page
+      const defuddleTarget =
+        noteKey && isNoteApiOrShortUrl
+          ? `note.com/notes/${noteKey}`
+          : finalCleanUrl.replace(/^https?:\/\//, '');
+      const defuddleUrl = `https://defuddle.md/${defuddleTarget}`;
       addLog(`[方法3] CORS対応リーダープロキシ (defuddle.md) 経由で取得を試みます...`);
       addLog(`プロキシーURL: ${defuddleUrl}`);
       
@@ -690,7 +689,7 @@ export default function App() {
     }
 
     // --- PHASE 4: METHOD 4 (note.com Dedicated JSON API via r.jina.ai) ---
-    if (noteKey && !isShorthandNoteUrl) {
+    if (noteKey) {
       if (await tryNoteApiViaJina('方法4')) return;
     }
 
