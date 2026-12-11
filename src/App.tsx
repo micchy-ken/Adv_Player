@@ -10,6 +10,11 @@ import BlogEditor from './components/BlogEditor';
 import ScenarioManager from './components/ScenarioManager';
 import AdventureGameView from './components/AdventureGameView';
 import { parseBlogContent, extractEntryLinks } from './utils/parser';
+import {
+  ExternalPackEntry,
+  fetchExternalPack,
+  normalizeExternalPackUrl,
+} from './utils/assetPack';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { BookOpen, Sliders, Play, Compass, Info, Share2, Copy, Check, Link, RotateCcw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -111,6 +116,118 @@ const extractTextFromHtml = (htmlContent: string) => {
 export default function App() {
   const [blogs, setBlogs] = useLocalStorage<BlogItem[]>('adventure-blogs', DEFAULT_BLOGS);
   const [storedScenarios, setScenarios] = useLocalStorage<Record<string, ScenarioConfig>>('adventure-scenarios-config', DEFAULT_SCENARIOS);
+  const [externalPackUrls, setExternalPackUrls] = useLocalStorage<string[]>('adventure-external-pack-urls', []);
+  const [externalPacksData, setExternalPacksData] = useState<Record<string, Record<string, ScenarioConfig>>>({});
+  const [externalPackStatuses, setExternalPackStatuses] = useState<Record<string, ExternalPackEntry>>({});
+
+  const loadExternalPack = React.useCallback(
+    async (
+      rawUrl: string,
+      persist: boolean = false
+    ): Promise<{ ok: boolean; error?: string; scenarioIds?: string[] }> => {
+      const normalized = normalizeExternalPackUrl(rawUrl);
+      if (!normalized) {
+        return { ok: false, error: '有効な http:// または https:// URL を入力してください。' };
+      }
+
+      setExternalPackStatuses((prev) => ({
+        ...prev,
+        [normalized]: {
+          url: normalized,
+          scenarioIds: prev[normalized]?.scenarioIds || [],
+          loadedAt: prev[normalized]?.loadedAt || '',
+          status: 'loading',
+        },
+      }));
+
+      try {
+        const { resolvedUrl, scenarios: loadedScenarios } = await fetchExternalPack(normalized);
+        const scenarioIds = Object.keys(loadedScenarios);
+
+        setExternalPacksData((prev) => {
+          const next = { ...prev };
+          if (resolvedUrl !== normalized) {
+            delete next[normalized];
+          }
+          next[resolvedUrl] = loadedScenarios;
+          return next;
+        });
+
+        setExternalPackStatuses((prev) => {
+          const next = { ...prev };
+          if (resolvedUrl !== normalized) {
+            delete next[normalized];
+          }
+          next[resolvedUrl] = {
+            url: resolvedUrl,
+            scenarioIds,
+            loadedAt: new Date().toLocaleTimeString('ja-JP', { hour12: false }),
+            status: 'loaded',
+          };
+          return next;
+        });
+
+        if (persist) {
+          setExternalPackUrls((prev) => {
+            const cleaned = prev.filter((u) => u !== normalized && u !== resolvedUrl);
+            return [...cleaned, resolvedUrl];
+          });
+        }
+
+        return { ok: true, scenarioIds };
+      } catch (err: any) {
+        const message = err?.message || '外部パックの読み込みに失敗しました。';
+        setExternalPackStatuses((prev) => ({
+          ...prev,
+          [normalized]: {
+            url: normalized,
+            scenarioIds: prev[normalized]?.scenarioIds || [],
+            loadedAt: new Date().toLocaleTimeString('ja-JP', { hour12: false }),
+            status: 'error',
+            error: message,
+          },
+        }));
+        return { ok: false, error: message };
+      }
+    },
+    [setExternalPackUrls]
+  );
+
+  const handleRemoveExternalPack = React.useCallback(
+    (targetUrl: string) => {
+      setExternalPackUrls((prev) => prev.filter((u) => u !== targetUrl));
+      setExternalPacksData((prev) => {
+        const next = { ...prev };
+        delete next[targetUrl];
+        return next;
+      });
+      setExternalPackStatuses((prev) => {
+        const next = { ...prev };
+        delete next[targetUrl];
+        return next;
+      });
+    },
+    [setExternalPackUrls]
+  );
+
+  // Auto-load saved external pack URLs on initial mount
+  useEffect(() => {
+    if (externalPackUrls.length > 0) {
+      externalPackUrls.forEach((url) => {
+        loadExternalPack(url, false);
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const externalScenarioIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    Object.values(externalPacksData).forEach((packMap) => {
+      Object.keys(packMap).forEach((id) => ids.add(id));
+    });
+    return Array.from(ids);
+  }, [externalPacksData]);
+
   const scenarios = React.useMemo(() => {
     const merged: Record<string, ScenarioConfig> = { ...DEFAULT_SCENARIOS };
     for (const [id, savedConfig] of Object.entries(storedScenarios) as [string, ScenarioConfig][]) {
@@ -134,8 +251,35 @@ export default function App() {
         merged[id] = savedConfig;
       }
     }
+
+    // Overlay loaded external URL asset packs
+    for (const packMap of Object.values(externalPacksData)) {
+      for (const [id, extConfig] of Object.entries(packMap)) {
+        if (merged[id]) {
+          merged[id] = {
+            ...merged[id],
+            ...extConfig,
+            characters: {
+              ...merged[id].characters,
+              ...extConfig.characters,
+            },
+            scenes: {
+              ...(merged[id].scenes || {}),
+              ...(extConfig.scenes || {}),
+            },
+            items: {
+              ...(merged[id].items || {}),
+              ...(extConfig.items || {}),
+            },
+          };
+        } else {
+          merged[id] = extConfig;
+        }
+      }
+    }
+
     return merged;
-  }, [storedScenarios]);
+  }, [storedScenarios, externalPacksData]);
   const [selectedBlogId, setSelectedBlogId] = useState<string>(DEFAULT_BLOGS[0]?.id || '');
   const [activeTab, setActiveTab] = useState<'editor' | 'scenarios' | 'integration'>('editor');
   const [copiedText, setCopiedText] = useState(false);
@@ -593,7 +737,27 @@ export default function App() {
   useEffect(() => {
     const handleUrlAndMessageInit = async () => {
       const searchParams = new URLSearchParams(window.location.search);
-      
+
+      // 0. Load external asset packs specified via ?pack=... or ?packs=... before starting scenario
+      const rawPackParams = [
+        ...searchParams.getAll('pack'),
+        ...searchParams.getAll('packs'),
+      ];
+      const queryPackUrls = Array.from(
+        new Set(
+          rawPackParams
+            .flatMap((v) => v.split(','))
+            .map((v) => v.trim())
+            .filter(Boolean)
+        )
+      );
+      if (queryPackUrls.length > 0) {
+        addLog(`外部アセットパックを ${queryPackUrls.length} 件読み込み中...`);
+        await Promise.allSettled(
+          queryPackUrls.map((packUrl) => loadExternalPack(packUrl, false))
+        );
+      }
+
       // A. Load from direct RAW content parameter (url-encoded or base64)
       const rawContentParam = searchParams.get('content') || searchParams.get('blog_content');
       if (rawContentParam) {
@@ -656,11 +820,25 @@ export default function App() {
     handleUrlAndMessageInit();
 
     // C. postMessage communication logic (Great for embed iframe scenario inside blogs)
-    const handlePostMessage = (event: MessageEvent) => {
+    const handlePostMessage = async (event: MessageEvent) => {
       // Validate incoming data schema
       if (event.data && typeof event.data === 'object') {
-        const { action, content, blogText, payload, mode, minimal, minimalUI, skipIntro, noIntro, autoplay, mute, loop } = event.data;
+        const { action, content, blogText, payload, mode, minimal, minimalUI, skipIntro, noIntro, autoplay, mute, loop, pack, packs } = event.data;
         const targetContent = content || blogText || payload;
+
+        const messagePackUrls: string[] = [];
+        if (typeof pack === 'string' && pack.trim()) messagePackUrls.push(pack.trim());
+        if (Array.isArray(packs)) {
+          packs.forEach((p) => {
+            if (typeof p === 'string' && p.trim()) messagePackUrls.push(p.trim());
+          });
+        }
+
+        if (messagePackUrls.length > 0) {
+          await Promise.allSettled(
+            messagePackUrls.map((packUrl) => loadExternalPack(packUrl, false))
+          );
+        }
 
         if ((action === 'play-scenario' || action === 'load-blog') && typeof targetContent === 'string') {
           const isCinema = mode === 'cinema';
@@ -847,7 +1025,7 @@ export default function App() {
             <AdventureGameView
               scenario={activePlayScenario}
               config={resolvedConfig}
-              allConfigs={DEFAULT_SCENARIOS}
+              allConfigs={scenarios}
               cinemaMode={playerOptions.cinemaMode}
               minimalUI={playerOptions.minimalUI}
               skipIntro={playerOptions.skipIntro}
@@ -1100,7 +1278,23 @@ export default function App() {
         {activeTab === 'scenarios' && (
           <ScenarioManager
             scenarios={scenarios}
-            onUpdateScenarios={setScenarios}
+            onUpdateScenarios={(updated) => {
+              setScenarios((prev) => {
+                const next = { ...prev };
+                for (const [id, cfg] of Object.entries(updated)) {
+                  if (!externalScenarioIds.includes(id) || next[id]) {
+                    next[id] = cfg;
+                  }
+                }
+                return next;
+              });
+            }}
+            externalPackUrls={externalPackUrls}
+            externalPackStatuses={externalPackStatuses}
+            externalScenarioIds={externalScenarioIds}
+            onAddExternalPack={(url) => loadExternalPack(url, true)}
+            onRemoveExternalPack={handleRemoveExternalPack}
+            onRefreshExternalPack={(url) => loadExternalPack(url, true)}
           />
         )}
 
@@ -1162,6 +1356,12 @@ export default function App() {
                     <span className="font-bold text-emerald-700">loop=1</span>
                     <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
                       最後まで再生したら自動で最初からループ再生
+                    </span>
+                  </div>
+                  <div className="bg-white border border-emerald-100 rounded-lg p-2.5 sm:col-span-2">
+                    <span className="font-bold text-emerald-700">pack=https://.../pack.json</span>
+                    <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
+                      別リポジトリ（GitHub Pages 等）で公開した外部アセットパックを画像ごと読み込んで再生（複数指定も可）
                     </span>
                   </div>
                 </div>
@@ -1289,7 +1489,7 @@ export default function App() {
           <AdventureGameView
             scenario={activePlayScenario}
             config={resolvedConfig}
-            allConfigs={DEFAULT_SCENARIOS}
+            allConfigs={scenarios}
             cinemaMode={playerOptions.cinemaMode}
             minimalUI={playerOptions.minimalUI}
             skipIntro={playerOptions.skipIntro}

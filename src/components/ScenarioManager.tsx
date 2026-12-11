@@ -5,18 +5,38 @@
 
 import React, { useState } from 'react';
 import { ScenarioConfig, CharacterConfig } from '../types';
-import { Sliders, User, Image, Palette, Download, Package, X, Sparkles, Check, FileImage, Layers, Zap } from 'lucide-react';
+import { Sliders, User, Image, Palette, Download, Package, X, Sparkles, Check, FileImage, Layers, Zap, Globe, RefreshCw, Trash2, Plus } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
 import { createOptimizedDataUrl } from '../utils/imageOptimizer';
+import { ExternalPackEntry, buildPortableScenarioPack } from '../utils/assetPack';
 
 interface ScenarioManagerProps {
   scenarios: Record<string, ScenarioConfig>;
   onUpdateScenarios?: (updated: Record<string, ScenarioConfig>) => void;
+  externalPackUrls?: string[];
+  externalPackStatuses?: Record<string, ExternalPackEntry>;
+  externalScenarioIds?: string[];
+  onAddExternalPack?: (url: string) => Promise<{ ok: boolean; error?: string; scenarioIds?: string[] }>;
+  onRemoveExternalPack?: (url: string) => void;
+  onRefreshExternalPack?: (url: string) => Promise<{ ok: boolean; error?: string; scenarioIds?: string[] }>;
 }
 
-export default function ScenarioManager({ scenarios, onUpdateScenarios }: ScenarioManagerProps) {
+export default function ScenarioManager({
+  scenarios,
+  onUpdateScenarios,
+  externalPackUrls = [],
+  externalPackStatuses = {},
+  externalScenarioIds = [],
+  onAddExternalPack,
+  onRemoveExternalPack,
+  onRefreshExternalPack,
+}: ScenarioManagerProps) {
   const [selectedId, setSelectedId] = useState<string>(Object.keys(scenarios)[0] || '');
   const [expandedImage, setExpandedImage] = useState<{ url: string; title: string } | null>(null);
+  const [packUrlInput, setPackUrlInput] = useState<string>('');
+  const [isLoadingPack, setIsLoadingPack] = useState<boolean>(false);
+  const [packFeedback, setPackFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [isExportingPack, setIsExportingPack] = useState<boolean>(false);
   
   // Display Mode toggle for previewing: 'optimized' (WEB用) vs 'original' (高画質原本)
   const [previewMode, setPreviewMode] = useState<'optimized' | 'original'>('optimized');
@@ -33,7 +53,7 @@ export default function ScenarioManager({ scenarios, onUpdateScenarios }: Scenar
   const [isProcessingAsset, setIsProcessingAsset] = useState<boolean>(false);
   const [assetSuccessMsg, setAssetSuccessMsg] = useState<string | null>(null);
 
-  const activeScenario = scenarios[selectedId];
+  const activeScenario = scenarios[selectedId] || Object.values(scenarios)[0];
 
   // Export current scenarios as JSON configuration file
   const handleExportJSON = () => {
@@ -44,6 +64,53 @@ export default function ScenarioManager({ scenarios, onUpdateScenarios }: Scenar
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+  };
+
+  // Export currently selected scenario as a portable pack.json (with WebP embedded images)
+  const handleExportPortablePack = async () => {
+    if (!activeScenario || isExportingPack) return;
+    setIsExportingPack(true);
+    try {
+      const portablePack = await buildPortableScenarioPack(activeScenario);
+      const blob = new Blob([JSON.stringify(portablePack, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const objectUrl = URL.createObjectURL(blob);
+      const downloadAnchor = document.createElement('a');
+      downloadAnchor.href = objectUrl;
+      downloadAnchor.download = `pack.json`;
+      document.body.appendChild(downloadAnchor);
+      downloadAnchor.click();
+      downloadAnchor.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } finally {
+      setIsExportingPack(false);
+    }
+  };
+
+  const handleLoadExternalPackSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddExternalPack || !packUrlInput.trim() || isLoadingPack) return;
+    setIsLoadingPack(true);
+    setPackFeedback(null);
+    const res = await onAddExternalPack(packUrlInput.trim());
+    setIsLoadingPack(false);
+    if (res.ok) {
+      setPackUrlInput('');
+      const ids = res.scenarioIds || [];
+      if (ids.length > 0) {
+        setSelectedId(ids[0]);
+      }
+      setPackFeedback({
+        type: 'success',
+        message: `外部パックを読み込みました（${ids.join(' / ')}）`,
+      });
+    } else {
+      setPackFeedback({
+        type: 'error',
+        message: res.error || '外部パックの読み込みに失敗しました。',
+      });
+    }
   };
 
   // Generate WEB optimization preview when new asset URL or File is entered
@@ -81,8 +148,9 @@ export default function ScenarioManager({ scenarios, onUpdateScenarios }: Scenar
   const handleAddAsset = () => {
     if (!activeScenario || !newAssetKey || !newAssetUrl) return;
 
+    const targetId = activeScenario.id;
     const updatedScenarios = { ...scenarios };
-    const currentConfig = { ...updatedScenarios[selectedId] };
+    const currentConfig = { ...activeScenario };
 
     // The optimized version is generated simultaneously
     const targetUrl = optimizedWebpPreview || newAssetUrl;
@@ -105,7 +173,7 @@ export default function ScenarioManager({ scenarios, onUpdateScenarios }: Scenar
       };
     }
 
-    updatedScenarios[selectedId] = currentConfig;
+    updatedScenarios[targetId] = currentConfig;
     if (onUpdateScenarios) {
       onUpdateScenarios(updatedScenarios);
     }
@@ -130,25 +198,35 @@ export default function ScenarioManager({ scenarios, onUpdateScenarios }: Scenar
             登録済みシナリオ一覧
           </h2>
           <div className="flex flex-col gap-1.5" id="scenario-list">
-            {Object.keys(scenarios).map((id) => (
-              <div key={id} className="group flex items-center justify-between gap-1">
-                <button
-                  onClick={() => setSelectedId(id)}
-                  className={`flex-1 text-left px-3 py-2 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
-                    selectedId === id
-                      ? 'bg-purple-50 text-purple-950 border-purple-300 ring-1 ring-purple-300/30'
-                      : 'bg-white border-zinc-200 hover:bg-zinc-50'
-                  }`}
-                >
-                  <div className="text-[11px] font-bold text-zinc-700 mb-1">{id}</div>
-                  {scenarios[id].characters && Object.keys(scenarios[id].characters).length > 0 && (
-                    <div className="text-[9.5px] font-normal text-zinc-500 overflow-hidden text-ellipsis line-clamp-1 leading-relaxed">
-                      {Object.values(scenarios[id].characters).map(c => c.displayName || c.key).join(', ')}
+            {Object.keys(scenarios).map((id) => {
+              const isExternal = externalScenarioIds.includes(id);
+              return (
+                <div key={id} className="group flex items-center justify-between gap-1">
+                  <button
+                    onClick={() => setSelectedId(id)}
+                    className={`flex-1 text-left px-3 py-2 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
+                      selectedId === id
+                        ? 'bg-purple-50 text-purple-950 border-purple-300 ring-1 ring-purple-300/30'
+                        : 'bg-white border-zinc-200 hover:bg-zinc-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5 mb-1">
+                      <span className="text-[11px] font-bold text-zinc-700 truncate">{id}</span>
+                      {isExternal && (
+                        <span className="shrink-0 text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          外部
+                        </span>
+                      )}
                     </div>
-                  )}
-                </button>
-              </div>
-            ))}
+                    {scenarios[id].characters && Object.keys(scenarios[id].characters).length > 0 && (
+                      <div className="text-[9.5px] font-normal text-zinc-500 overflow-hidden text-ellipsis line-clamp-1 leading-relaxed">
+                        {Object.values(scenarios[id].characters).map(c => c.displayName || c.key).join(', ')}
+                      </div>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -187,17 +265,128 @@ export default function ScenarioManager({ scenarios, onUpdateScenarios }: Scenar
           </div>
         </div>
 
-        {/* JSON Backup tools */}
-        <div className="border-t border-zinc-200 pt-4 space-y-2.5">
-          <h4 className="text-[11px] font-bold text-zinc-700">外部連携ツール</h4>
-          <p className="text-[9px] text-zinc-500">将来的なSQL等への移行用データファイルとして出力します。</p>
-          <div className="flex gap-2">
+        {/* External URL Asset Pack Loader (GitHub Pages / Cross-repo) */}
+        <div className="border-t border-zinc-200 pt-4 space-y-2.5" id="external-pack-panel">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-900">
+            <Globe className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>外部アセットパック連携 (URL)</span>
+          </div>
+          <p className="text-[9.5px] text-zinc-500 leading-relaxed">
+            別リポジトリの GitHub Pages 等に置いた <code className="bg-zinc-200/70 px-1 rounded">pack.json</code> のURLから画像ごと読み込みます（相対パス画像にも対応）。
+          </p>
+
+          <form onSubmit={handleLoadExternalPackSubmit} className="space-y-1.5">
+            <input
+              type="url"
+              value={packUrlInput}
+              onChange={(e) => setPackUrlInput(e.target.value)}
+              placeholder="https://.../pack.json"
+              className="w-full text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white font-mono text-zinc-800 focus:outline-none focus:border-emerald-500"
+            />
             <button
+              type="submit"
+              disabled={!packUrlInput.trim() || isLoadingPack}
+              className="w-full flex items-center justify-center gap-1.5 text-[10.5px] font-bold py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-zinc-300 text-white rounded-lg transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{isLoadingPack ? '読み込み中...' : '外部パックURLを追加'}</span>
+            </button>
+          </form>
+
+          {packFeedback && (
+            <div
+              className={`text-[10px] p-2 rounded-lg border leading-relaxed ${
+                packFeedback.type === 'success'
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-red-50 text-red-700 border-red-200'
+              }`}
+            >
+              {packFeedback.message}
+            </div>
+          )}
+
+          {externalPackUrls.length > 0 && (
+            <div className="space-y-1.5 pt-1">
+              <div className="text-[9.5px] font-bold text-zinc-500">登録済み外部パック ({externalPackUrls.length})</div>
+              {externalPackUrls.map((url) => {
+                const entry = externalPackStatuses[url];
+                return (
+                  <div
+                    key={url}
+                    className="bg-white border border-zinc-200 rounded-lg p-2 space-y-1.5 text-[10px]"
+                  >
+                    <div className="font-mono text-[9px] text-zinc-600 break-all line-clamp-2" title={url}>
+                      {url}
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-[9px] font-bold ${
+                          entry?.status === 'error'
+                            ? 'text-red-600'
+                            : entry?.status === 'loading'
+                              ? 'text-amber-600'
+                              : 'text-emerald-700'
+                        }`}
+                      >
+                        {entry?.status === 'error'
+                          ? `エラー: ${entry.error || '読込失敗'}`
+                          : entry?.status === 'loading'
+                            ? '読込中...'
+                            : `読込済 (${entry?.scenarioIds?.length || 0}件)`}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onRefreshExternalPack && (
+                          <button
+                            type="button"
+                            onClick={() => onRefreshExternalPack(url)}
+                            className="p-1 text-zinc-500 hover:text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
+                            title="最新のパックを再読込"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                          </button>
+                        )}
+                        {onRemoveExternalPack && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveExternalPack(url)}
+                            className="p-1 text-zinc-500 hover:text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                            title="外部パックを解除"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* JSON Backup & Pack Export tools */}
+        <div className="border-t border-zinc-200 pt-4 space-y-2">
+          <h4 className="text-[11px] font-bold text-zinc-700">パック出力・バックアップ</h4>
+          <p className="text-[9px] text-zinc-500 leading-relaxed">
+            選択中シナリオを画像込み <code className="bg-zinc-200/70 px-1 rounded">pack.json</code> として書き出し、別リポジトリの GitHub Pages に置いてURL共有できます。
+          </p>
+          <div className="flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={handleExportPortablePack}
+              disabled={!activeScenario || isExportingPack}
+              className="w-full flex items-center justify-center gap-1.5 text-[10px] font-bold tracking-wide py-1.5 px-2 bg-purple-600 hover:bg-purple-700 disabled:bg-zinc-300 text-white rounded-lg transition-colors cursor-pointer"
+            >
+              <Package className="w-3.5 h-3.5" />
+              <span>{isExportingPack ? '画像パック生成中...' : '選択中を配布パック出力 (pack.json)'}</span>
+            </button>
+            <button
+              type="button"
               onClick={handleExportJSON}
-              className="flex-1 flex items-center justify-center gap-1 text-[10px] font-semibold tracking-wide py-1.5 px-2 bg-zinc-800 hover:bg-zinc-900 border border-zinc-750 text-white rounded-lg transition-colors cursor-pointer"
+              className="w-full flex items-center justify-center gap-1 text-[10px] font-semibold tracking-wide py-1.5 px-2 bg-zinc-800 hover:bg-zinc-900 border border-zinc-750 text-white rounded-lg transition-colors cursor-pointer"
             >
               <Download className="w-3 h-3" />
-              設定を書き出す（JSON）
+              全設定を書き出す（JSON）
             </button>
           </div>
         </div>

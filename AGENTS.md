@@ -19,3 +19,24 @@ When the user requests adding or updating characters, scenes (backgrounds), or i
 4. **Quota Awareness**: Always be mindful of quota limits (rate limits) when using the image generation tool. Avoid excessive generations in short periods; if a request includes many assets, generate them carefully in small batches.
 5. **Portrait Framing**: Unless the user specifies otherwise, character portraits MUST be strictly "bust up" (from the chest up) for consistency.
 6. **Backgrounds**: Unless the user specifically requests people, background images MUST NOT contain any characters or people.
+
+### Asset Pack JSON Import & Hardcoding Rules (`pack.json`)
+When the user attaches, pastes, or supplies an exported Asset Pack JSON (`pack.json`, scenario JSON, or a URL pointing to one) in chat to add or transfer characters, scenes, or items, you MUST permanently hardcode the assets into the repository instead of leaving them as runtime-only imports, following ALL of these rules:
+
+1. **Preserve Original Images (Do NOT Regenerate)**:
+   - NEVER invoke `generate_image` to recreate images that are already provided inside the JSON pack. Always use the exact images included in the JSON.
+2. **Extract & Save Image Files to `src/assets/images/`**:
+   - Decode any embedded Data URLs (`data:image/webp;base64,...`, `data:image/png;base64,...`, `data:image/jpeg;base64,...`) into actual binary image files saved under `src/assets/images/` using descriptive `snake_case` filenames (e.g., `<scenario_id>_char_<name>.webp`, `<scenario_id>_bg_<name>.webp`, `<scenario_id>_item_<name>.webp`) with the extension matching the MIME type (`.webp`, `.png`, `.jpg`).
+   - If an image field is an external `https://` URL, download and save it into `src/assets/images/` as well so the repository is self-contained (unless the user explicitly asks to keep remote URLs).
+   - Avoid overwriting unrelated existing files in `src/assets/images/`; deduplicate or prefix filenames with the scenario ID if a filename collision occurs.
+3. **Static ES Imports Only (No Base64 in Code)**:
+   - NEVER paste raw `data:image/...;base64,...` strings into `src/data/scenarios.ts`.
+   - Import every extracted image file via static ES `import` statements at the top of `src/data/scenarios.ts`.
+4. **Register or Merge into `DEFAULT_SCENARIOS`**:
+   - Support single-scenario packs (`{ id, name, themeColor, characters, scenes, items }`) as well as multi-scenario packs (`Record<string, ScenarioConfig>`, `{ scenarios: ... }`, `{ packs: [...] }`).
+   - Register each scenario into `DEFAULT_SCENARIOS` in `src/data/scenarios.ts` preserving `id`, `name`, `themeColor`, `characters` (`key`, `displayName`, `avatarUrl`, `color`, `position`), `scenes`, and `items` (`key`, `name`, `imageUrl`).
+   - If the scenario `id` already exists in `DEFAULT_SCENARIOS`, merge `characters`, `scenes`, and `items` non-destructively (keeping existing untouched entries intact) unless the user explicitly asks to replace the entire scenario.
+5. **Cleanup & Build Verification**:
+   - Delete any temporary uploaded `pack.json` file (such as under `public/assets/aistudio/` or the workspace root) once extraction and registration are complete so no unused files remain in the repository.
+   - Verify the TypeScript check and production build (`npm run lint` / `npm run build`) pass with zero errors.
+
