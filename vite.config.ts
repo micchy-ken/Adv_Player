@@ -4,9 +4,26 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const rawAppUrl = (process.env.VITE_APP_URL || '').trim();
+  const normalizedAppUrl = rawAppUrl
+    ? rawAppUrl.endsWith('/')
+      ? rawAppUrl
+      : `${rawAppUrl}/`
+    : '';
+
   return {
     base: './',
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        name: 'inject-app-url-meta',
+        transformIndexHtml(html) {
+          if (!normalizedAppUrl) return html;
+          return html.replaceAll('https://towaz-pfs.github.io/Adv_Player/', normalizedAppUrl);
+        },
+      },
+    ],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

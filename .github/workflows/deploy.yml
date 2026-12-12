@@ -31,10 +31,23 @@ jobs:
       - name: Run linter
         run: npm run lint
 
+      - name: Resolve GitHub Pages App URL
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO="${{ github.event.repository.name }}"
+          if [ -n "${{ secrets.VITE_APP_URL }}" ]; then
+            APP_URL="${{ secrets.VITE_APP_URL }}"
+          elif [ "$(echo "$REPO" | tr '[:upper:]' '[:lower:]')" = "${OWNER}.github.io" ]; then
+            APP_URL="https://${OWNER}.github.io/"
+          else
+            APP_URL="https://${OWNER}.github.io/${REPO}/"
+          fi
+          echo "RESOLVED_APP_URL=${APP_URL}" >> "$GITHUB_ENV"
+
       - name: Build static site
         run: npm run build
         env:
-          VITE_APP_URL: ${{ secrets.VITE_APP_URL }}
+          VITE_APP_URL: ${{ env.RESOLVED_APP_URL }}
 
       - name: Upload Artifact
         uses: actions/upload-pages-artifact@v3

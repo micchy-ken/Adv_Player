@@ -1002,7 +1002,7 @@ export default function App() {
     }
   };
 
-  // Generate dynamic embeddable script and share links (defaults to https://towaz-pfs.github.io/VisuNov/)
+  // Generate dynamic embeddable script and share links (defaults to https://towaz-pfs.github.io/Adv_Player/)
   const currentAppURL = getShareAppBaseUrl();
   
   const iframeIntegrationCode = `<iframe 

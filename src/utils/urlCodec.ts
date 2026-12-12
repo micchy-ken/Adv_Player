@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.5
  */
 
-export const DEFAULT_VISUNOV_APP_URL = 'https://towaz-pfs.github.io/VisuNov/';
+export const DEFAULT_APP_URL = 'https://towaz-pfs.github.io/Adv_Player/';
 
 /**
  * Encode a UTF-8 string (including Japanese/multibyte characters) into URL-safe Base64
@@ -159,15 +159,36 @@ export function resolveStartupTargetUrl(searchParams: URLSearchParams): Resolved
 
 /**
  * Determine the base URL used for generated playback links.
- * Defaults to https://towaz-pfs.github.io/VisuNov/ (or VITE_APP_URL if configured).
+ * On any deployed host (e.g. https://micchy-ken.github.io/Adv_Player/), uses the live deployed address.
+ * In local dev / AI Studio preview, uses VITE_APP_URL if set, falling back to DEFAULT_APP_URL.
  */
 export function getShareAppBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const { hostname, origin, pathname } = window.location;
+    const isLocalOrPreview =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.run.app');
+
+    if (!isLocalOrPreview) {
+      const normalizedPath =
+        !pathname || pathname === '/'
+          ? '/'
+          : pathname.endsWith('/')
+            ? pathname
+            : /\.[^/]+$/.test(pathname)
+              ? pathname.replace(/[^/]+$/, '')
+              : `${pathname}/`;
+      return `${origin}${normalizedPath}`;
+    }
+  }
+
   const envUrl = (import.meta as any).env?.VITE_APP_URL as string | undefined;
   if (envUrl && /^https?:\/\//i.test(envUrl.trim())) {
     const trimmed = envUrl.trim();
     return trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
   }
-  return DEFAULT_VISUNOV_APP_URL;
+  return DEFAULT_APP_URL;
 }
 
 export interface GeneratedPlaybackLinks {
