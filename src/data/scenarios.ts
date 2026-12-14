@@ -51,6 +51,7 @@ import MaruoAfterUrl from '../assets/images/anime_maruo_after_handsome_178427148
 import AnimeDetectiveShojiUrl from '../assets/images/anime_detective_shoji_1784274378913.jpg';
 import AnimeMedievalVillageBgUrl from '../assets/images/anime_medieval_village_bg_1784763737965.jpg';
 import AnimeWizardJeanUrl from '../assets/images/jean_black_mage_1797236909632.jpg';
+import JeanBoyhoodApprenticeUrl from '../assets/images/jean_boyhood_apprentice_1797257640484.jpg';
 import AnimeBoyIssueUrl from '../assets/images/issue_tied_hair_1797236911771.jpg';
 import AnimeGirlIssueUrl from '../assets/images/issue_female_form_1797236910953.jpg';
 import DindElderButlerUrl from '../assets/images/dind_elder_butler_1797237358033.jpg';
@@ -421,6 +422,13 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
         displayName: "ジーン",
         avatarUrl: AnimeWizardJeanUrl,
         color: "#6d28d9", // violet-700
+        position: "left"
+      },
+      "ジーン（少年）": {
+        key: "ジーン（少年）",
+        displayName: "ジーン（少年）",
+        avatarUrl: JeanBoyhoodApprenticeUrl,
+        color: "#6366f1", // indigo-500
         position: "left"
       },
       "イシュー": {
