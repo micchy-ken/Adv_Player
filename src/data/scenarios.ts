@@ -50,8 +50,21 @@ import MaruoUrl from '../assets/images/anime_maruo_construction_1784271472923.jp
 import MaruoAfterUrl from '../assets/images/anime_maruo_after_handsome_1784271485663.jpg';
 import AnimeDetectiveShojiUrl from '../assets/images/anime_detective_shoji_1784274378913.jpg';
 import AnimeMedievalVillageBgUrl from '../assets/images/anime_medieval_village_bg_1784763737965.jpg';
-import AnimeWizardJeanUrl from '../assets/images/anime_wizard_jean_1784763752830.jpg';
-import AnimeBoyIssueUrl from '../assets/images/anime_boy_issue_1784763761662.jpg';
+import AnimeWizardJeanUrl from '../assets/images/jean_black_mage_1797236909632.jpg';
+import AnimeBoyIssueUrl from '../assets/images/issue_tied_hair_1797236911771.jpg';
+import AnimeGirlIssueUrl from '../assets/images/issue_female_form_1797236910953.jpg';
+import DindElderButlerUrl from '../assets/images/dind_elder_butler_1797237358033.jpg';
+import WolfBlackCrowUrl from '../assets/images/wolf_black_crow_1797237359063.jpg';
+import TedMedievalRuffianUrl from '../assets/images/ted_medieval_ruffian_1797237360247.jpg';
+import GiriHoodedMageUrl from '../assets/images/giri_hooded_mage_1797237361729.jpg';
+import TeraSilverExecutiveUrl from '../assets/images/tera_silver_executive_1797237362107.jpg';
+import NiarieSilverSisterUrl from '../assets/images/niarie_silver_sister_1797237364977.jpg';
+import GoddessIshuilUrl from '../assets/images/goddess_ishuil_portrait_1797237878857.jpg';
+import DemonRealmBeastUrl from '../assets/images/demon_realm_beast_1797237880250.jpg';
+import IssueGuestroomDayUrl from '../assets/images/issue_guestroom_day_1797237882028.jpg';
+import IssueGuestroomNightUrl from '../assets/images/issue_guestroom_night_1797237881198.jpg';
+import IssueBackyardMorningUrl from '../assets/images/issue_backyard_morning_1797237882199.jpg';
+import DindStudyDayUrl from '../assets/images/dind_study_day_1797237882960.jpg';
 
 import CastleTownEmptyUrl from '../assets/images/castle_town_empty_1782344247711.jpg';
 import FantasyGreatswordUrl from '../assets/images/fantasy_greatsword_1782344266255.jpg';
@@ -70,6 +83,10 @@ import SatoshiHorrorPortraitUrl from '../assets/images/satoshi_custom_horror.png
 import KamuParkBgUrl from '../assets/images/kamu_park_bg_1796131073417.jpg';
 import KamuTownBgUrl from '../assets/images/kamu_town_bg_1796131073211.jpg';
 import AnimeAtsushiUrl from '../assets/images/anime_atsushi_portrait_1796131364077.jpg';
+
+import PressConferenceBgUrl from '../assets/images/press_conference_bg_1797236180840.jpg';
+import PresidentWhiteSuitUrl from '../assets/images/president_white_suit_1797236180356.jpg';
+import FemaleReporterGlassesUrl from '../assets/images/female_reporter_glasses_1797236181840.jpg';
 
 export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
   "汎用": {
@@ -393,12 +410,79 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
         avatarUrl: AnimeBoyIssueUrl,
         color: "#38bdf8", // sky-400
         position: "right"
+      },
+      "イシュー（女）": {
+        key: "イシュー（女）",
+        displayName: "イシュー（女）",
+        avatarUrl: AnimeGirlIssueUrl,
+        color: "#fb7185", // rose-400
+        position: "right"
+      },
+      "ディンド": {
+        key: "ディンド",
+        displayName: "ディンド",
+        avatarUrl: DindElderButlerUrl,
+        color: "#64748b", // slate-500
+        position: "left"
+      },
+      "ヴォルフ": {
+        key: "ヴォルフ",
+        displayName: "ヴォルフ",
+        avatarUrl: WolfBlackCrowUrl,
+        color: "#334155", // slate-700
+        position: "right"
+      },
+      "テッド": {
+        key: "テッド",
+        displayName: "テッド",
+        avatarUrl: TedMedievalRuffianUrl,
+        color: "#b45309", // amber-700
+        position: "right"
+      },
+      "ギリ": {
+        key: "ギリ",
+        displayName: "ギリ",
+        avatarUrl: GiriHoodedMageUrl,
+        color: "#4c1d95", // violet-900
+        position: "right"
+      },
+      "テラ": {
+        key: "テラ",
+        displayName: "テラ",
+        avatarUrl: TeraSilverExecutiveUrl,
+        color: "#2563eb", // blue-600
+        position: "right"
+      },
+      "ナイアリー": {
+        key: "ナイアリー",
+        displayName: "ナイアリー",
+        avatarUrl: NiarieSilverSisterUrl,
+        color: "#94a3b8", // slate-400
+        position: "left"
+      },
+      "女神イシュイル": {
+        key: "女神イシュイル",
+        displayName: "女神イシュイル",
+        avatarUrl: GoddessIshuilUrl,
+        color: "#e2e8f0", // slate-200
+        position: "left"
+      },
+      "魔界の獣": {
+        key: "魔界の獣",
+        displayName: "魔界の獣",
+        avatarUrl: DemonRealmBeastUrl,
+        color: "#1e1b4b", // indigo-950
+        position: "right"
       }
     },
     scenes: {
       "標準": AnimeMedievalVillageBgUrl,
       "中世の田舎町": AnimeMedievalVillageBgUrl,
-      "黒い森": AnimeMedievalForestBgUrl
+      "黒い森": AnimeMedievalForestBgUrl,
+      "イシューの家の客室（昼）": IssueGuestroomDayUrl,
+      "イシューの家の客室（夜）": IssueGuestroomNightUrl,
+      "イシューの家の裏庭（朝・昼）": IssueBackyardMorningUrl,
+      "ディンドの書斎（昼）": DindStudyDayUrl
     }
   },
   "ぬうぼうさん": {
@@ -423,6 +507,30 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
     scenes: {
       "標準": StudyRoomBgUrl,
       "勉強部屋": StudyRoomBgUrl
+    }
+  },
+  "妄想会見": {
+    id: "妄想会見",
+    themeColor: "indigo",
+    characters: {
+      "社長": {
+        key: "社長",
+        displayName: "社長",
+        avatarUrl: PresidentWhiteSuitUrl,
+        color: "#d97706", // amber-600
+        position: "left"
+      },
+      "女記者": {
+        key: "女記者",
+        displayName: "女記者",
+        avatarUrl: FemaleReporterGlassesUrl,
+        color: "#2563eb", // blue-600
+        position: "right"
+      }
+    },
+    scenes: {
+      "標準": PressConferenceBgUrl,
+      "会見会場": PressConferenceBgUrl
     }
   }
 };
