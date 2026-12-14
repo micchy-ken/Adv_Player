@@ -1374,7 +1374,7 @@ export default function App() {
                   <div className="bg-white border border-emerald-100 rounded-lg p-2.5">
                     <span className="font-bold text-emerald-700">mode=cinema</span>
                     <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
-                      最小コンパネ＋OP省略＋オート再生＋文字サイズ自動調整(PC:中 / スマホ・縦動画:大)＋全画面フィット(100vw/100vh)
+                      最小コンパネ＋OP省略＋オート再生＋PC(文字「小」・オフセット無し) / スマホ・縦画面(文字「大」・下部+180px)＋全画面フィット
                     </span>
                   </div>
                   <div className="bg-white border border-emerald-100 rounded-lg p-2.5">

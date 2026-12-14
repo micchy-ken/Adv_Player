@@ -211,7 +211,7 @@ export default function AdventureGameView({
   const [rawMessageSize, setMessageSize] = useLocalStorage<MessageSize>('adventure-message-size', 'small');
   const messageSize: MessageSize = cinemaMode
     ? isPcScreen
-      ? 'medium'
+      ? 'small'
       : 'large'
     : rawMessageSize === 'small' || rawMessageSize === 'medium' || rawMessageSize === 'large'
       ? rawMessageSize
@@ -1522,13 +1522,13 @@ export default function AdventureGameView({
           )}
         </main>
 
-      {/* Bottom segment for dialog box (no extra offset on smartphones; +180px safe zone on larger cinemaMode viewports) */}
+      {/* Bottom segment for dialog box (no extra offset on PC screens; +180px safe zone on smartphone/portrait cinemaMode) */}
       <footer
         className={`relative z-20 shrink-0 flex flex-col justify-end pointer-events-none transition-all duration-300 ${
           cinemaMode
-            ? isSmartphone
+            ? isPcScreen
               ? msgStyle.footerPadding
-              : 'pt-3 pb-[196px] px-4 sm:px-8'
+              : 'pt-2 pb-[188px] sm:pt-3 sm:pb-[196px] px-4 sm:px-8'
             : msgStyle.footerPadding
         }`}
       >
