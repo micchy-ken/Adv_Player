@@ -76,6 +76,14 @@ import AirshipDeckSunsetUrl from '../assets/images/airship_deck_sunset_179725432
 import TedMansionFireUrl from '../assets/images/ted_mansion_fire_1797254329575.jpg';
 import IshuilTempleRuinsUrl from '../assets/images/ishuil_temple_ruins_1797254331693.jpg';
 import IshuilTempleAltarUrl from '../assets/images/ishuil_temple_altar_1797254332124.jpg';
+import StoneOfRuinUrl from '../assets/images/stone_of_ruin_1797254850308.jpg';
+import StoneOfRuinPendantUrl from '../assets/images/stone_of_ruin_pendant_1797254848694.jpg';
+import DragonGateEmblemUrl from '../assets/images/dragon_gate_emblem_1797254848111.jpg';
+import IssueHairTieUrl from '../assets/images/issue_hair_tie_1797254850334.jpg';
+import PlushJeanDollUrl from '../assets/images/plush_jean_doll_1797254852393.jpg';
+import ChalkBlackboardManaUrl from '../assets/images/chalk_blackboard_mana_1797254850342.jpg';
+import RitualSilverDaggerUrl from '../assets/images/ritual_silver_dagger_1797255213836.jpg';
+import MagicCommunicationMirrorUrl from '../assets/images/magic_communication_mirror_1797255215515.jpg';
 
 import CastleTownEmptyUrl from '../assets/images/castle_town_empty_1782344247711.jpg';
 import FantasyGreatswordUrl from '../assets/images/fantasy_greatsword_1782344266255.jpg';
@@ -505,6 +513,48 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
       "テッドの豪邸の客室（夜・炎上）": TedMansionFireUrl,
       "女神イシュイルの神殿・外観（荒廃）": IshuilTempleRuinsUrl,
       "女神イシュイルの神殿・内部（祭壇）": IshuilTempleAltarUrl
+    },
+    items: {
+      "破滅の石（女神イシュイルの宝珠）": {
+        key: "破滅の石（女神イシュイルの宝珠）",
+        name: "破滅の石（女神イシュイルの宝珠）",
+        imageUrl: StoneOfRuinUrl
+      },
+      "破滅の石のペンダント（ラストのオチ用）": {
+        key: "破滅の石のペンダント（ラストのオチ用）",
+        name: "破滅の石のペンダント（ラストのオチ用）",
+        imageUrl: StoneOfRuinPendantUrl
+      },
+      "「龍の門」の紋章バッジ": {
+        key: "「龍の門」の紋章バッジ",
+        name: "「龍の門」の紋章バッジ",
+        imageUrl: DragonGateEmblemUrl
+      },
+      "イシューの髪留め紐": {
+        key: "イシューの髪留め紐",
+        name: "イシューの髪留め紐",
+        imageUrl: IssueHairTieUrl
+      },
+      "ぬいぐるみ版ジーンの幻影（ギャグ演出用）": {
+        key: "ぬいぐるみ版ジーンの幻影（ギャグ演出用）",
+        name: "ぬいぐるみ版ジーンの幻影（ギャグ演出用）",
+        imageUrl: PlushJeanDollUrl
+      },
+      "白墨（チョーク）とミニ黒板の図解": {
+        key: "白墨（チョーク）とミニ黒板の図解",
+        name: "白墨（チョーク）とミニ黒板の図解",
+        imageUrl: ChalkBlackboardManaUrl
+      },
+      "古びた儀式用の短剣": {
+        key: "古びた儀式用の短剣",
+        name: "古びた儀式用の短剣",
+        imageUrl: RitualSilverDaggerUrl
+      },
+      "通信用の手鏡": {
+        key: "通信用の手鏡",
+        name: "通信用の手鏡",
+        imageUrl: MagicCommunicationMirrorUrl
+      }
     }
   },
   "ぬうぼうさん": {
