@@ -65,6 +65,17 @@ import IssueGuestroomDayUrl from '../assets/images/issue_guestroom_day_179723788
 import IssueGuestroomNightUrl from '../assets/images/issue_guestroom_night_1797237881198.jpg';
 import IssueBackyardMorningUrl from '../assets/images/issue_backyard_morning_1797237882199.jpg';
 import DindStudyDayUrl from '../assets/images/dind_study_day_1797237882960.jpg';
+import DindStudySunsetUrl from '../assets/images/dind_study_sunset_1797253967068.jpg';
+import IssueHouseRoadUrl from '../assets/images/issue_house_road_1797253967997.jpg';
+import DeepGreenForestUrl from '../assets/images/deep_green_forest_1797253968533.jpg';
+import ForestManaVisionUrl from '../assets/images/forest_mana_vision_1797253974371.jpg';
+import ClearForestLakeUrl from '../assets/images/clear_forest_lake_1797253972193.jpg';
+import PitchDarkForestUrl from '../assets/images/pitch_dark_forest_1797253970756.jpg';
+import ScorchedBlackForestUrl from '../assets/images/scorched_black_forest_1797254325511.jpg';
+import AirshipDeckSunsetUrl from '../assets/images/airship_deck_sunset_1797254329219.jpg';
+import TedMansionFireUrl from '../assets/images/ted_mansion_fire_1797254329575.jpg';
+import IshuilTempleRuinsUrl from '../assets/images/ishuil_temple_ruins_1797254331693.jpg';
+import IshuilTempleAltarUrl from '../assets/images/ishuil_temple_altar_1797254332124.jpg';
 
 import CastleTownEmptyUrl from '../assets/images/castle_town_empty_1782344247711.jpg';
 import FantasyGreatswordUrl from '../assets/images/fantasy_greatsword_1782344266255.jpg';
@@ -482,7 +493,18 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
       "イシューの家の客室（昼）": IssueGuestroomDayUrl,
       "イシューの家の客室（夜）": IssueGuestroomNightUrl,
       "イシューの家の裏庭（朝・昼）": IssueBackyardMorningUrl,
-      "ディンドの書斎（昼）": DindStudyDayUrl
+      "ディンドの書斎（昼）": DindStudyDayUrl,
+      "ディンドの書斎（夕暮れ）": DindStudySunsetUrl,
+      "イシューの家の前・街道（朝）": IssueHouseRoadUrl,
+      "緑の森の奥（昼・通常）": DeepGreenForestUrl,
+      "緑の森の奥（昼・マナ視覚化）": ForestManaVisionUrl,
+      "森の中の澄んだ湖畔（昼）": ClearForestLakeUrl,
+      "夜の暗い森（深夜）": PitchDarkForestUrl,
+      "黒い森（焼けた魔の森）": ScorchedBlackForestUrl,
+      "飛空挺の甲板（夕暮れ）": AirshipDeckSunsetUrl,
+      "テッドの豪邸の客室（夜・炎上）": TedMansionFireUrl,
+      "女神イシュイルの神殿・外観（荒廃）": IshuilTempleRuinsUrl,
+      "女神イシュイルの神殿・内部（祭壇）": IshuilTempleAltarUrl
     }
   },
   "ぬうぼうさん": {
