@@ -199,9 +199,20 @@ export default function AdventureGameView({
   const [showLog, setShowLog] = useState(false);
   const [isEnded, setIsEnded] = useState(false);
   const [canClose, setCanClose] = useState(false);
+  const [windowSize, setWindowSize] = useState({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    height: typeof window !== 'undefined' ? window.innerHeight : 768
+  });
+  const isSmartphone =
+    windowSize.width < 640 || (windowSize.height < 500 && windowSize.width < 960);
+  const isPcScreen =
+    !isSmartphone && windowSize.width > windowSize.height && windowSize.width >= 768;
+
   const [rawMessageSize, setMessageSize] = useLocalStorage<MessageSize>('adventure-message-size', 'small');
   const messageSize: MessageSize = cinemaMode
-    ? 'large'
+    ? isPcScreen
+      ? 'medium'
+      : 'large'
     : rawMessageSize === 'small' || rawMessageSize === 'medium' || rawMessageSize === 'large'
       ? rawMessageSize
       : 'small';
@@ -301,11 +312,6 @@ export default function AdventureGameView({
   );
 
   // Dynamically populated up to 4 characters from scenario configurations or dialogues
-  const [windowSize, setWindowSize] = useState({
-    width: typeof window !== 'undefined' ? window.innerWidth : 1024,
-    height: typeof window !== 'undefined' ? window.innerHeight : 768
-  });
-  
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
 
   // Segment pagination state
@@ -1516,10 +1522,14 @@ export default function AdventureGameView({
           )}
         </main>
 
-      {/* Bottom segment for dialog box (always at bottom; +180px safe zone in cinemaMode for TikTok UI) */}
+      {/* Bottom segment for dialog box (no extra offset on smartphones; +180px safe zone on larger cinemaMode viewports) */}
       <footer
         className={`relative z-20 shrink-0 flex flex-col justify-end pointer-events-none transition-all duration-300 ${
-          cinemaMode ? 'pt-2 pb-[188px] sm:pt-3 sm:pb-[196px] px-4 sm:px-8' : msgStyle.footerPadding
+          cinemaMode
+            ? isSmartphone
+              ? msgStyle.footerPadding
+              : 'pt-3 pb-[196px] px-4 sm:px-8'
+            : msgStyle.footerPadding
         }`}
       >
         <div
