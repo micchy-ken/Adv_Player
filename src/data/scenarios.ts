@@ -85,6 +85,13 @@ import RitualSilverDaggerUrl from '../assets/images/ritual_silver_dagger_1797307
 import MagicCommunicationMirrorUrl from '../assets/images/magic_communication_mirror_1797255215515.jpg';
 import DragonGateMageUrl from '../assets/images/dragon_gate_mage_1797317864673.jpg';
 import TedMansionGuestroomUrl from '../assets/images/ted_mansion_guestroom_1797317865434.jpg';
+import ReverseMagicCircleUrl from '../assets/images/reverse_magic_circle_1797320298951.jpg';
+import ReverseLightSpearsUrl from '../assets/images/reverse_light_spears_1797320300817.jpg';
+import HundredEyesEmergenceUrl from '../assets/images/hundred_eyes_emergence_1797320302320.jpg';
+import HundredEyesGazeBeamsUrl from '../assets/images/hundred_eyes_gaze_beams_1797320304752.jpg';
+import GoddessLightTornadoUrl from '../assets/images/goddess_light_tornado_1797320303565.jpg';
+import OminousBlackMiasmaUrl from '../assets/images/ominous_black_miasma_1797320304302.jpg';
+import IssueLightBarrierUrl from '../assets/images/issue_light_barrier_1797320450291.jpg';
 
 import CastleTownEmptyUrl from '../assets/images/castle_town_empty_1782344247711.jpg';
 import FantasyGreatswordUrl from '../assets/images/fantasy_greatsword_1782344266255.jpg';
@@ -570,6 +577,41 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
         key: "通信用の手鏡",
         name: "通信用の手鏡",
         imageUrl: MagicCommunicationMirrorUrl
+      },
+      "逆魔導の魔方陣": {
+        key: "逆魔導の魔方陣",
+        name: "逆魔導の魔方陣",
+        imageUrl: ReverseMagicCircleUrl
+      },
+      "逆魔導の光の槍": {
+        key: "逆魔導の光の槍",
+        name: "逆魔導の光の槍",
+        imageUrl: ReverseLightSpearsUrl
+      },
+      "百の瞳の出現": {
+        key: "百の瞳の出現",
+        name: "百の瞳の出現",
+        imageUrl: HundredEyesEmergenceUrl
+      },
+      "百の瞳の視線（光）": {
+        key: "百の瞳の視線（光）",
+        name: "百の瞳の視線（光）",
+        imageUrl: HundredEyesGazeBeamsUrl
+      },
+      "女神降臨の光の竜巻": {
+        key: "女神降臨の光の竜巻",
+        name: "女神降臨の光の竜巻",
+        imageUrl: GoddessLightTornadoUrl
+      },
+      "禍々しい黒い瘴気": {
+        key: "禍々しい黒い瘴気",
+        name: "禍々しい黒い瘴気",
+        imageUrl: OminousBlackMiasmaUrl
+      },
+      "イシューの光の結界": {
+        key: "イシューの光の結界",
+        name: "イシューの光の結界",
+        imageUrl: IssueLightBarrierUrl
       }
     }
   },
