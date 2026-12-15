@@ -2,7 +2,12 @@
 
 ## Pending Tasks
 
-(現在保留中のタスクはありません)
+- **（任意）他セッションで欠損し既存画像で暫定代替している過去シナリオ画像の再生成（必要時）**:
+  - 「ファンタジー」: 勇者 (`HeroUrl`), 魔王 (`DemonKingUrl`)
+  - 「異世界オーガニックカレー」: 謎の女性 (`MysteriousWomanLightUrl`), 謎の男 (`AnimeMysteriousManUrl`)
+  - 「カムとムニのチキュウジン観察」: 庭 (`AnimeHouseGardenBgUrl`), 不良ABC (`AnimeDelinquentTrioUrl`)
+  - 「攻装騎獣ドラゴンユンボ」: 丸雄アフター (`MaruoAfterUrl`)
+  - 「ぬうぼうさん」: ヒビキ (`HibikiPortraitUrl`)
 
 ## User Rules
 

@@ -3,23 +3,56 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
-import { ScenarioConfig, CharacterConfig } from '../types';
-import { Sliders, User, Image, Palette, Download, Package, X, Sparkles, Check, FileImage, Layers, Zap, Globe, RefreshCw, Trash2, Plus } from 'lucide-react';
-import { OptimizedImage } from './OptimizedImage';
+import React, { useState, useMemo, useRef } from 'react';
+import { ScenarioConfig, CharacterConfig, ItemConfig } from '../types';
+import {
+  ExternalPackEntry,
+  buildPortableScenarioPack,
+  normalizePackPayload,
+} from '../utils/assetPack';
 import { createOptimizedDataUrl } from '../utils/imageOptimizer';
-import { ExternalPackEntry, buildPortableScenarioPack } from '../utils/assetPack';
+import { OptimizedImage } from './OptimizedImage';
+import {
+  Plus,
+  Trash2,
+  Upload,
+  Download,
+  RefreshCw,
+  Globe,
+  Users,
+  Image as ImageIcon,
+  Package,
+  FolderPlus,
+  Check,
+  AlertCircle,
+  ExternalLink,
+  Copy,
+} from 'lucide-react';
 
 interface ScenarioManagerProps {
   scenarios: Record<string, ScenarioConfig>;
-  onUpdateScenarios?: (updated: Record<string, ScenarioConfig>) => void;
+  onUpdateScenarios: (updated: Record<string, ScenarioConfig>) => void;
   externalPackUrls?: string[];
   externalPackStatuses?: Record<string, ExternalPackEntry>;
   externalScenarioIds?: string[];
-  onAddExternalPack?: (url: string) => Promise<{ ok: boolean; error?: string; scenarioIds?: string[] }>;
+  onAddExternalPack?: (
+    url: string
+  ) => Promise<{ ok: boolean; error?: string; scenarioIds?: string[] }>;
   onRemoveExternalPack?: (url: string) => void;
-  onRefreshExternalPack?: (url: string) => Promise<{ ok: boolean; error?: string; scenarioIds?: string[] }>;
+  onRefreshExternalPack?: (
+    url: string
+  ) => Promise<{ ok: boolean; error?: string; scenarioIds?: string[] }>;
 }
+
+const THEME_COLORS = [
+  { value: 'indigo', label: 'インディゴ' },
+  { value: 'emerald', label: 'エメラルド' },
+  { value: 'amber', label: 'アンバー' },
+  { value: 'rose', label: 'ローズ' },
+  { value: 'blue', label: 'ブルー' },
+  { value: 'pink', label: 'ピンク' },
+  { value: 'slate', label: 'スレート' },
+];
 
 export default function ScenarioManager({
   scenarios,
@@ -31,754 +64,1055 @@ export default function ScenarioManager({
   onRemoveExternalPack,
   onRefreshExternalPack,
 }: ScenarioManagerProps) {
-  const [selectedId, setSelectedId] = useState<string>(Object.keys(scenarios)[0] || '');
-  const [expandedImage, setExpandedImage] = useState<{ url: string; title: string } | null>(null);
-  const [packUrlInput, setPackUrlInput] = useState<string>('');
-  const [isLoadingPack, setIsLoadingPack] = useState<boolean>(false);
-  const [packFeedback, setPackFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [isExportingPack, setIsExportingPack] = useState<boolean>(false);
-  
-  // Display Mode toggle for previewing: 'optimized' (WEB用) vs 'original' (高画質原本)
-  const [previewMode, setPreviewMode] = useState<'optimized' | 'original'>('optimized');
+  const scenarioIds = useMemo(() => Object.keys(scenarios), [scenarios]);
+  const [selectedId, setSelectedId] = useState<string>(() => scenarioIds[0] || '');
+  const [activeSection, setActiveSection] = useState<'characters' | 'scenes' | 'items' | 'packs'>(
+    'characters'
+  );
 
-  // Modal tab preview mode
-  const [modalMode, setModalMode] = useState<'optimized' | 'original'>('optimized');
+  // Create new scenario form
+  const [newScenarioName, setNewScenarioName] = useState('');
 
-  // Asset creation form state
-  const [newAssetType, setNewAssetType] = useState<'character' | 'scene'>('character');
-  const [newAssetKey, setNewAssetKey] = useState<string>('');
-  const [newAssetDisplayName, setNewAssetDisplayName] = useState<string>('');
-  const [newAssetUrl, setNewAssetUrl] = useState<string>('');
-  const [optimizedWebpPreview, setOptimizedWebpPreview] = useState<string | null>(null);
-  const [isProcessingAsset, setIsProcessingAsset] = useState<boolean>(false);
-  const [assetSuccessMsg, setAssetSuccessMsg] = useState<string | null>(null);
+  // Add character form
+  const [newCharName, setNewCharName] = useState('');
+  const [newCharColor, setNewCharColor] = useState('#6366f1');
+  const [newCharPosition, setNewCharPosition] = useState<'left' | 'right' | 'center'>('left');
+  const [newCharAvatarUrl, setNewCharAvatarUrl] = useState('');
 
-  const activeScenario = scenarios[selectedId] || Object.values(scenarios)[0];
+  // Add scene form
+  const [newSceneName, setNewSceneName] = useState('');
+  const [newSceneUrl, setNewSceneUrl] = useState('');
 
-  // Export current scenarios as JSON configuration file
-  const handleExportJSON = () => {
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(scenarios, null, 2));
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute("href", dataStr);
-    downloadAnchor.setAttribute("download", "adventure_scenarios.json");
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+  // Add item form
+  const [newItemName, setNewItemName] = useState('');
+  const [newItemUrl, setNewItemUrl] = useState('');
+
+  // External pack form & feedback
+  const [packUrlInput, setPackUrlInput] = useState('');
+  const [packMessage, setPackMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [isAddingPack, setIsAddingPack] = useState(false);
+  const [isExportingPack, setIsExportingPack] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const effectiveSelectedId =
+    selectedId && scenarios[selectedId] ? selectedId : scenarioIds[0] || '';
+  const activeScenario: ScenarioConfig | undefined = scenarios[effectiveSelectedId];
+  const isExternalScenario = externalScenarioIds.includes(effectiveSelectedId);
+
+  const flashNotice = (msg: string) => {
+    setStatusNotice(msg);
+    setTimeout(() => {
+      setStatusNotice((prev) => (prev === msg ? null : prev));
+    }, 3000);
   };
 
-  // Export currently selected scenario as a portable pack.json (with WebP embedded images)
+  const updateCurrentScenario = (updater: (prev: ScenarioConfig) => ScenarioConfig) => {
+    if (!activeScenario) return;
+    const nextScenario = updater(activeScenario);
+    onUpdateScenarios({
+      ...scenarios,
+      [effectiveSelectedId]: nextScenario,
+    });
+  };
+
+  const handleCreateScenario = (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = newScenarioName.trim();
+    if (!id) return;
+    if (scenarios[id]) {
+      flashNotice(`「${id}」は既に存在します。`);
+      setSelectedId(id);
+      return;
+    }
+    const created: ScenarioConfig = {
+      id,
+      name: id,
+      themeColor: 'indigo',
+      characters: {},
+      scenes: {},
+      items: {},
+    };
+    onUpdateScenarios({
+      ...scenarios,
+      [id]: created,
+    });
+    setSelectedId(id);
+    setNewScenarioName('');
+    flashNotice(`アセット「${id}」を作成しました。`);
+  };
+
+  const handleDeleteScenario = (id: string) => {
+    if (scenarioIds.length <= 1) {
+      flashNotice('最後のアセットは削除できません。');
+      return;
+    }
+    const next = { ...scenarios };
+    delete next[id];
+    onUpdateScenarios(next);
+    const remaining = Object.keys(next);
+    setSelectedId(remaining[0] || '');
+    flashNotice(`アセット「${id}」を削除しました。`);
+  };
+
+  const readAndOptimizeImage = (
+    file: File,
+    opts: { maxWidth: number; maxHeight: number; quality: number },
+    onReady: (dataUrl: string) => void
+  ) => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      if (typeof reader.result === 'string') {
+        const optimized = await createOptimizedDataUrl(reader.result, {
+          ...opts,
+          format: 'image/webp',
+        });
+        onReady(optimized);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleAddCharacter = (e: React.FormEvent) => {
+    e.preventDefault();
+    const key = newCharName.trim();
+    if (!key || !activeScenario) return;
+    const newChar: CharacterConfig = {
+      key,
+      displayName: key,
+      avatarUrl: newCharAvatarUrl.trim(),
+      color: newCharColor,
+      position: newCharPosition,
+    };
+    updateCurrentScenario((prev) => ({
+      ...prev,
+      characters: {
+        ...prev.characters,
+        [key]: newChar,
+      },
+    }));
+    setNewCharName('');
+    setNewCharAvatarUrl('');
+    flashNotice(`キャラクター「${key}」を追加しました。`);
+  };
+
+  const handleUpdateCharacter = (charKey: string, patch: Partial<CharacterConfig>) => {
+    updateCurrentScenario((prev) => {
+      const existing = prev.characters[charKey];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        characters: {
+          ...prev.characters,
+          [charKey]: { ...existing, ...patch },
+        },
+      };
+    });
+  };
+
+  const handleDeleteCharacter = (charKey: string) => {
+    updateCurrentScenario((prev) => {
+      const nextChars = { ...prev.characters };
+      delete nextChars[charKey];
+      return { ...prev, characters: nextChars };
+    });
+    flashNotice(`キャラクター「${charKey}」を削除しました。`);
+  };
+
+  const handleAddScene = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newSceneName.trim();
+    const url = newSceneUrl.trim();
+    if (!name || !url || !activeScenario) return;
+    updateCurrentScenario((prev) => ({
+      ...prev,
+      scenes: {
+        ...prev.scenes,
+        [name]: url,
+      },
+    }));
+    setNewSceneName('');
+    setNewSceneUrl('');
+    flashNotice(`シーン「${name}」を追加しました。`);
+  };
+
+  const handleUpdateScene = (sceneName: string, url: string) => {
+    updateCurrentScenario((prev) => ({
+      ...prev,
+      scenes: {
+        ...prev.scenes,
+        [sceneName]: url,
+      },
+    }));
+  };
+
+  const handleDeleteScene = (sceneName: string) => {
+    updateCurrentScenario((prev) => {
+      const nextScenes = { ...prev.scenes };
+      delete nextScenes[sceneName];
+      return { ...prev, scenes: nextScenes };
+    });
+    flashNotice(`シーン「${sceneName}」を削除しました。`);
+  };
+
+  const handleAddItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    const key = newItemName.trim();
+    const imageUrl = newItemUrl.trim();
+    if (!key || !imageUrl || !activeScenario) return;
+    const item: ItemConfig = {
+      key,
+      name: key,
+      imageUrl,
+    };
+    updateCurrentScenario((prev) => ({
+      ...prev,
+      items: {
+        ...(prev.items || {}),
+        [key]: item,
+      },
+    }));
+    setNewItemName('');
+    setNewItemUrl('');
+    flashNotice(`アイテム「${key}」を追加しました。`);
+  };
+
+  const handleUpdateItem = (itemKey: string, patch: Partial<ItemConfig>) => {
+    updateCurrentScenario((prev) => {
+      const existing = prev.items?.[itemKey];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        items: {
+          ...(prev.items || {}),
+          [itemKey]: { ...existing, ...patch },
+        },
+      };
+    });
+  };
+
+  const handleDeleteItem = (itemKey: string) => {
+    updateCurrentScenario((prev) => {
+      const nextItems = { ...(prev.items || {}) };
+      delete nextItems[itemKey];
+      return { ...prev, items: nextItems };
+    });
+    flashNotice(`アイテム「${itemKey}」を削除しました。`);
+  };
+
   const handleExportPortablePack = async () => {
-    if (!activeScenario || isExportingPack) return;
+    if (!activeScenario) return;
     setIsExportingPack(true);
     try {
-      const portablePack = await buildPortableScenarioPack(activeScenario);
-      const blob = new Blob([JSON.stringify(portablePack, null, 2)], {
-        type: 'application/json;charset=utf-8',
-      });
-      const objectUrl = URL.createObjectURL(blob);
-      const downloadAnchor = document.createElement('a');
-      downloadAnchor.href = objectUrl;
-      downloadAnchor.download = `pack.json`;
-      document.body.appendChild(downloadAnchor);
-      downloadAnchor.click();
-      downloadAnchor.remove();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      const portable = await buildPortableScenarioPack(activeScenario);
+      const json = JSON.stringify(portable, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${activeScenario.id.replace(/[\\/:*?"<>|]/g, '_')}_pack.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      flashNotice(`「${activeScenario.id}」を pack.json として書き出しました。`);
+    } catch {
+      flashNotice('パックの書き出しに失敗しました。');
     } finally {
       setIsExportingPack(false);
     }
   };
 
-  const handleLoadExternalPackSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onAddExternalPack || !packUrlInput.trim() || isLoadingPack) return;
-    setIsLoadingPack(true);
-    setPackFeedback(null);
-    const res = await onAddExternalPack(packUrlInput.trim());
-    setIsLoadingPack(false);
-    if (res.ok) {
-      setPackUrlInput('');
-      const ids = res.scenarioIds || [];
-      if (ids.length > 0) {
-        setSelectedId(ids[0]);
-      }
-      setPackFeedback({
-        type: 'success',
-        message: `外部パックを読み込みました（${ids.join(' / ')}）`,
-      });
-    } else {
-      setPackFeedback({
-        type: 'error',
-        message: res.error || '外部パックの読み込みに失敗しました。',
-      });
-    }
-  };
-
-  // Generate WEB optimization preview when new asset URL or File is entered
-  const handleGenerateOptimizedPreview = async (url: string) => {
-    if (!url) {
-      setOptimizedWebpPreview(null);
-      return;
-    }
-    setIsProcessingAsset(true);
-    try {
-      const optimized = await createOptimizedDataUrl(url, { maxWidth: 640, maxHeight: 960, quality: 0.82 });
-      setOptimizedWebpPreview(optimized);
-    } catch (e) {
-      console.warn("Failed to generate optimized preview:", e);
-    } finally {
-      setIsProcessingAsset(false);
-    }
-  };
-
-  // Handle local image file upload & simultaneous optimization
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportJsonFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     const reader = new FileReader();
-    reader.onload = async (event) => {
-      const originalDataUrl = event.target?.result as string;
-      setNewAssetUrl(originalDataUrl);
-      await handleGenerateOptimizedPreview(originalDataUrl);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  // Register new asset into active scenario configuration
-  const handleAddAsset = () => {
-    if (!activeScenario || !newAssetKey || !newAssetUrl) return;
-
-    const targetId = activeScenario.id;
-    const updatedScenarios = { ...scenarios };
-    const currentConfig = { ...activeScenario };
-
-    // The optimized version is generated simultaneously
-    const targetUrl = optimizedWebpPreview || newAssetUrl;
-
-    if (newAssetType === 'character') {
-      currentConfig.characters = {
-        ...currentConfig.characters,
-        [newAssetKey]: {
-          key: newAssetKey,
-          displayName: newAssetDisplayName || newAssetKey,
-          avatarUrl: targetUrl,
-          color: "#10b981",
-          position: "center"
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        const normalized = normalizePackPayload(parsed, window.location.href);
+        const importedIds = Object.keys(normalized);
+        if (importedIds.length === 0) {
+          flashNotice('有効なアセットデータが見つかりませんでした。');
+          return;
         }
-      };
-    } else {
-      currentConfig.scenes = {
-        ...currentConfig.scenes,
-        [newAssetKey]: targetUrl
-      };
-    }
-
-    updatedScenarios[targetId] = currentConfig;
-    if (onUpdateScenarios) {
-      onUpdateScenarios(updatedScenarios);
-    }
-
-    setAssetSuccessMsg(`新規アセット【${newAssetKey}】を最適化処理し、シナリオに追加しました！`);
-    setNewAssetKey('');
-    setNewAssetDisplayName('');
-    setNewAssetUrl('');
-    setOptimizedWebpPreview(null);
-
-    setTimeout(() => setAssetSuccessMsg(null), 3000);
+        const merged = { ...scenarios };
+        for (const [id, cfg] of Object.entries(normalized)) {
+          if (merged[id]) {
+            merged[id] = {
+              ...merged[id],
+              ...cfg,
+              characters: { ...merged[id].characters, ...cfg.characters },
+              scenes: { ...merged[id].scenes, ...cfg.scenes },
+              items: { ...(merged[id].items || {}), ...(cfg.items || {}) },
+            };
+          } else {
+            merged[id] = cfg;
+          }
+        }
+        onUpdateScenarios(merged);
+        setSelectedId(importedIds[0]);
+        flashNotice(`${importedIds.length}件のアセットを読み込みました。`);
+      } catch {
+        flashNotice('JSONファイルの読み込みに失敗しました。');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
+
+  const handleSubmitExternalPack = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddExternalPack || !packUrlInput.trim()) return;
+    setIsAddingPack(true);
+    setPackMessage(null);
+    const res = await onAddExternalPack(packUrlInput.trim());
+    setIsAddingPack(false);
+    if (res.ok) {
+      setPackUrlInput('');
+      setPackMessage({
+        type: 'ok',
+        text: `読み込み成功: ${(res.scenarioIds || []).join(' / ')}`,
+      });
+    } else {
+      setPackMessage({
+        type: 'err',
+        text: res.error || '外部パックの読み込みに失敗しました。',
+      });
+    }
+  };
+
+  const charactersList = activeScenario ? Object.values(activeScenario.characters || {}) : [];
+  const scenesList = activeScenario ? Object.entries(activeScenario.scenes || {}) : [];
+  const itemsList = activeScenario ? Object.values(activeScenario.items || {}) : [];
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 p-4 md:p-6" id="scenario-manager-root">
-      
-      {/* Sidebar - Scenario select & Export */}
-      <div className="lg:col-span-1 flex flex-col gap-4 bg-zinc-50 border border-zinc-200 rounded-xl p-4 shadow-sm" id="scenario-sidebar">
-        <div>
-          <h2 className="text-sm font-semibold text-zinc-900 flex items-center gap-2 mb-3">
-            <Sliders className="w-4 h-4 text-purple-600" />
-            登録済みシナリオ一覧
-          </h2>
-          <div className="flex flex-col gap-1.5" id="scenario-list">
-            {Object.keys(scenarios).map((id) => {
-              const isExternal = externalScenarioIds.includes(id);
-              return (
-                <div key={id} className="group flex items-center justify-between gap-1">
-                  <button
-                    onClick={() => setSelectedId(id)}
-                    className={`flex-1 text-left px-3 py-2 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
-                      selectedId === id
-                        ? 'bg-purple-50 text-purple-950 border-purple-300 ring-1 ring-purple-300/30'
-                        : 'bg-white border-zinc-200 hover:bg-zinc-50'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1.5 mb-1">
-                      <span className="text-[11px] font-bold text-zinc-700 truncate">{id}</span>
-                      {isExternal && (
-                        <span className="shrink-0 text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
-                          外部
-                        </span>
-                      )}
-                    </div>
-                    {scenarios[id].characters && Object.keys(scenarios[id].characters).length > 0 && (
-                      <div className="text-[9.5px] font-normal text-zinc-500 overflow-hidden text-ellipsis line-clamp-1 leading-relaxed">
-                        {Object.values(scenarios[id].characters).map(c => c.displayName || c.key).join(', ')}
-                      </div>
-                    )}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+    <div className="p-4 md:p-6 space-y-6" id="scenario-manager-root">
+      {/* Top Status Notice */}
+      {statusNotice && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs">
+          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{statusNotice}</span>
         </div>
+      )}
 
-        {/* Global Image Preview Mode Toggle */}
-        <div className="bg-purple-900/5 border border-purple-200 rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between text-xs font-bold text-purple-900">
-            <span className="flex items-center gap-1">
-              <Zap className="w-3.5 h-3.5 text-purple-600 fill-purple-600" />
-              プレビュー表示切り替え
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Sidebar: Scenario Asset List */}
+        <aside className="lg:col-span-4 xl:col-span-3 bg-white border border-zinc-200 rounded-2xl p-4 shadow-xs space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-black text-zinc-900">シナリオアセット一覧</h2>
+            <span className="text-[11px] font-mono text-zinc-500 bg-zinc-100 px-2 py-0.5 rounded-md">
+              {scenarioIds.length}件
             </span>
           </div>
-          <p className="text-[9.5px] text-zinc-500 leading-relaxed">
-            ゲーム本番では「WEB用最適化」が自動適用され、高速・軽量に読み込まれます。
-          </p>
-          <div className="grid grid-cols-2 gap-1.5 bg-zinc-200/60 p-1 rounded-lg">
-            <button
-              onClick={() => setPreviewMode('optimized')}
-              className={`py-1 px-2 text-[10px] font-bold rounded-md transition-all cursor-pointer text-center ${
-                previewMode === 'optimized'
-                  ? 'bg-purple-600 text-white shadow-sm'
-                  : 'text-zinc-600 hover:text-zinc-900'
-              }`}
-            >
-              WEB再生用 (軽量)
-            </button>
-            <button
-              onClick={() => setPreviewMode('original')}
-              className={`py-1 px-2 text-[10px] font-bold rounded-md transition-all cursor-pointer text-center ${
-                previewMode === 'original'
-                  ? 'bg-purple-600 text-white shadow-sm'
-                  : 'text-zinc-600 hover:text-zinc-900'
-              }`}
-            >
-              高画質 (原本)
-            </button>
-          </div>
-        </div>
 
-        {/* External URL Asset Pack Loader (GitHub Pages / Cross-repo) */}
-        <div className="border-t border-zinc-200 pt-4 space-y-2.5" id="external-pack-panel">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-900">
-            <Globe className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>外部アセットパック連携 (URL)</span>
-          </div>
-          <p className="text-[9.5px] text-zinc-500 leading-relaxed">
-            別リポジトリの GitHub Pages 等に置いた <code className="bg-zinc-200/70 px-1 rounded">pack.json</code> のURLから画像ごと読み込みます（相対パス画像にも対応）。
-          </p>
-
-          <form onSubmit={handleLoadExternalPackSubmit} className="space-y-1.5">
+          <form onSubmit={handleCreateScenario} className="flex gap-1.5">
             <input
-              type="url"
-              value={packUrlInput}
-              onChange={(e) => setPackUrlInput(e.target.value)}
-              placeholder="https://.../pack.json"
-              className="w-full text-[11px] px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white font-mono text-zinc-800 focus:outline-none focus:border-emerald-500"
+              type="text"
+              value={newScenarioName}
+              onChange={(e) => setNewScenarioName(e.target.value)}
+              placeholder="新規アセット名（【タグ名】）"
+              className="flex-1 min-w-0 px-3 py-2 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-500"
             />
             <button
               type="submit"
-              disabled={!packUrlInput.trim() || isLoadingPack}
-              className="w-full flex items-center justify-center gap-1.5 text-[10.5px] font-bold py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-zinc-300 text-white rounded-lg transition-colors cursor-pointer"
+              className="px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+              title="アセットを作成"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{isLoadingPack ? '読み込み中...' : '外部パックURLを追加'}</span>
+              <FolderPlus className="w-3.5 h-3.5" />
+              追加
             </button>
           </form>
 
-          {packFeedback && (
-            <div
-              className={`text-[10px] p-2 rounded-lg border leading-relaxed ${
-                packFeedback.type === 'success'
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  : 'bg-red-50 text-red-700 border-red-200'
-              }`}
-            >
-              {packFeedback.message}
-            </div>
-          )}
+          <div className="space-y-1.5 max-h-[520px] overflow-y-auto pr-1">
+            {scenarioIds.map((id) => {
+              const cfg = scenarios[id];
+              const isSelected = id === effectiveSelectedId;
+              const isExt = externalScenarioIds.includes(id);
+              const charCount = Object.keys(cfg.characters || {}).length;
+              const sceneCount = Object.keys(cfg.scenes || {}).length;
+              const itemCount = Object.keys(cfg.items || {}).length;
 
-          {externalPackUrls.length > 0 && (
-            <div className="space-y-1.5 pt-1">
-              <div className="text-[9.5px] font-bold text-zinc-500">登録済み外部パック ({externalPackUrls.length})</div>
-              {externalPackUrls.map((url) => {
-                const entry = externalPackStatuses[url];
-                return (
-                  <div
-                    key={url}
-                    className="bg-white border border-zinc-200 rounded-lg p-2 space-y-1.5 text-[10px]"
-                  >
-                    <div className="font-mono text-[9px] text-zinc-600 break-all line-clamp-2" title={url}>
-                      {url}
-                    </div>
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className={`text-[9px] font-bold ${
-                          entry?.status === 'error'
-                            ? 'text-red-600'
-                            : entry?.status === 'loading'
-                              ? 'text-amber-600'
-                              : 'text-emerald-700'
-                        }`}
-                      >
-                        {entry?.status === 'error'
-                          ? `エラー: ${entry.error || '読込失敗'}`
-                          : entry?.status === 'loading'
-                            ? '読込中...'
-                            : `読込済 (${entry?.scenarioIds?.length || 0}件)`}
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSelectedId(id)}
+                  className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-purple-50 border-purple-300 text-purple-950 shadow-xs'
+                      : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black truncate">{cfg.name || id}</span>
+                    {isExt && (
+                      <span className="text-[9px] font-bold bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded shrink-0">
+                        外部
                       </span>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {onRefreshExternalPack && (
-                          <button
-                            type="button"
-                            onClick={() => onRefreshExternalPack(url)}
-                            className="p-1 text-zinc-500 hover:text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
-                            title="最新のパックを再読込"
-                          >
-                            <RefreshCw className="w-3 h-3" />
-                          </button>
-                        )}
-                        {onRemoveExternalPack && (
-                          <button
-                            type="button"
-                            onClick={() => onRemoveExternalPack(url)}
-                            className="p-1 text-zinc-500 hover:text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                            title="外部パックを解除"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                    )}
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  <div className="text-[10px] text-zinc-500 mt-1 flex items-center gap-2 font-mono">
+                    <span>キャラ:{charCount}</span>
+                    <span>背景:{sceneCount}</span>
+                    <span>アイテム:{itemCount}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
 
-        {/* JSON Backup & Pack Export tools */}
-        <div className="border-t border-zinc-200 pt-4 space-y-2">
-          <h4 className="text-[11px] font-bold text-zinc-700">パック出力・バックアップ</h4>
-          <p className="text-[9px] text-zinc-500 leading-relaxed">
-            選択中シナリオを画像込み <code className="bg-zinc-200/70 px-1 rounded">pack.json</code> として書き出し、別リポジトリの GitHub Pages に置いてURL共有できます。
-          </p>
-          <div className="flex flex-col gap-1.5">
+          {/* Import / Export Actions */}
+          <div className="pt-3 border-t border-zinc-200 space-y-2">
+            <input
+              ref={importFileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportJsonFile}
+              className="hidden"
+            />
             <button
               type="button"
-              onClick={handleExportPortablePack}
-              disabled={!activeScenario || isExportingPack}
-              className="w-full flex items-center justify-center gap-1.5 text-[10px] font-bold tracking-wide py-1.5 px-2 bg-purple-600 hover:bg-purple-700 disabled:bg-zinc-300 text-white rounded-lg transition-colors cursor-pointer"
+              onClick={() => importFileInputRef.current?.click()}
+              className="w-full py-2 px-3 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Package className="w-3.5 h-3.5" />
-              <span>{isExportingPack ? '画像パック生成中...' : '選択中を配布パック出力 (pack.json)'}</span>
+              <Upload className="w-3.5 h-3.5" />
+              pack.json を読み込む
             </button>
             <button
               type="button"
-              onClick={handleExportJSON}
-              className="w-full flex items-center justify-center gap-1 text-[10px] font-semibold tracking-wide py-1.5 px-2 bg-zinc-800 hover:bg-zinc-900 border border-zinc-750 text-white rounded-lg transition-colors cursor-pointer"
+              disabled={!activeScenario || isExportingPack}
+              onClick={handleExportPortablePack}
+              className="w-full py-2 px-3 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Download className="w-3 h-3" />
-              全設定を書き出す（JSON）
+              <Download className="w-3.5 h-3.5" />
+              {isExportingPack ? '書き出し中...' : '選択中を pack.json で書き出す'}
             </button>
           </div>
-        </div>
-      </div>
+        </aside>
 
-      {/* Editor Main Board */}
-      <div className="lg:col-span-3 bg-white border border-zinc-200 rounded-xl p-4 md:p-6 shadow-sm flex flex-col gap-6" id="scenario-manager-main">
-        {activeScenario ? (
-          <>
-            {/* Top config bar */}
-            <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-xl space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Right Content Area */}
+        <section className="lg:col-span-8 xl:col-span-9 bg-white border border-zinc-200 rounded-2xl p-5 md:p-6 shadow-xs space-y-6">
+          {activeScenario ? (
+            <>
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-200">
                 <div>
-                  <h3 className="text-xs font-black text-zinc-800 flex items-center gap-2">
-                    <span>現在のシナリオID:</span>
-                    <span className="font-mono text-purple-600 font-black bg-purple-50 px-2 py-0.5 rounded border border-purple-200">【{activeScenario.id}】</span>
-                  </h3>
-                </div>
-                <div className="flex items-center gap-2 text-[10px] font-bold text-zinc-600 bg-white px-2.5 py-1 rounded-lg border border-zinc-200">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>画像モード: {previewMode === 'optimized' ? 'WEB再生用 (軽量WebP自動選択中)' : '高画質原本'}</span>
-                </div>
-              </div>
-
-              <div className="flex gap-4">
-                <div className="flex-1">
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5 flex items-center gap-1">
-                    <Palette className="w-3.5 h-3.5 text-zinc-500" />
-                    テーマのアクセント
-                  </label>
-                  <input
-                    type="text"
-                    value={activeScenario.themeColor}
-                    readOnly
-                    className="w-full text-xs px-3 py-2 rounded-lg border border-zinc-200 bg-zinc-100 text-zinc-500 cursor-not-allowed font-mono"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* NEW ASSET ADDITION & OPTIMIZATION PANEL */}
-            <div className="bg-gradient-to-r from-purple-50/80 via-white to-emerald-50/80 border border-purple-200/80 rounded-xl p-4 sm:p-5 space-y-4 shadow-sm">
-              <div className="flex items-center justify-between border-b border-purple-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-purple-600 text-white flex items-center justify-center shadow-sm">
-                    <Sparkles className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-bold text-zinc-900">新規アセット追加 & WEB再生用同時生成</h3>
-                    <p className="text-[10px] text-zinc-500">高画質画像のまま追加しても、ゲーム再生用の軽量WebPが自動作成されます。</p>
-                  </div>
-                </div>
-              </div>
-
-              {assetSuccessMsg && (
-                <div className="p-3 bg-emerald-500 text-white text-xs font-bold rounded-lg flex items-center gap-2 animate-fade-in shadow-sm">
-                  <Check className="w-4 h-4 shrink-0" />
-                  <span>{assetSuccessMsg}</span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-                <div>
-                  <label className="block text-[10px] font-bold text-zinc-700 mb-1">アセット種類</label>
-                  <select
-                    value={newAssetType}
-                    onChange={(e) => setNewAssetType(e.target.value as 'character' | 'scene')}
-                    className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white font-semibold text-zinc-800"
-                  >
-                    <option value="character">登場人物 (キャラクター)</option>
-                    <option value="scene">背景シーン (背景画像)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-zinc-700 mb-1">
-                    {newAssetType === 'character' ? 'ブログ用キー (例: アキ)' : 'シーン名 (例: 街道)'}
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="キー名を入力"
-                    value={newAssetKey}
-                    onChange={(e) => setNewAssetKey(e.target.value)}
-                    className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white font-mono text-zinc-800"
-                  />
-                </div>
-
-                {newAssetType === 'character' && (
-                  <div>
-                    <label className="block text-[10px] font-bold text-zinc-700 mb-1">ゲーム内表示名</label>
-                    <input
-                      type="text"
-                      placeholder="表示名 (例: アキ)"
-                      value={newAssetDisplayName}
-                      onChange={(e) => setNewAssetDisplayName(e.target.value)}
-                      className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white text-zinc-800"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-[10px] font-bold text-zinc-700">画像ソースの指定 (URLまたはファイル指定)</label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    placeholder="画像URLを入力 (https://...)"
-                    value={newAssetUrl}
-                    onChange={(e) => {
-                      setNewAssetUrl(e.target.value);
-                      handleGenerateOptimizedPreview(e.target.value);
-                    }}
-                    className="flex-1 text-xs px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white font-mono text-zinc-800"
-                  />
-                  <label className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs rounded-lg cursor-pointer transition-colors shrink-0">
-                    <FileImage className="w-3.5 h-3.5" />
-                    <span>ファイルから選択</span>
-                    <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
-                  </label>
-                </div>
-              </div>
-
-              {/* Realtime Optimization Dual Preview */}
-              {newAssetUrl && (
-                <div className="bg-white border border-purple-200 rounded-xl p-3 flex flex-col sm:flex-row items-center gap-4 animate-fade-in">
-                  <div className="flex items-center gap-3 w-full sm:w-auto shrink-0">
-                    <div className="text-center space-y-1">
-                      <span className="text-[9px] font-bold text-zinc-500 block">原本 (高画質)</span>
-                      <div className="w-20 h-20 rounded-lg border border-zinc-200 overflow-hidden bg-zinc-100 flex items-center justify-center">
-                        <img src={newAssetUrl} alt="Original preview" className="w-full h-full object-cover" />
-                      </div>
-                    </div>
-                    <div className="text-zinc-400 font-black text-xs">➔</div>
-                    <div className="text-center space-y-1">
-                      <span className="text-[9px] font-bold text-purple-600 block flex items-center justify-center gap-0.5">
-                        <Zap className="w-3 h-3 fill-purple-600" />
-                        WEB再生用 (自動WebP)
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-lg font-black text-zinc-900">
+                      【{activeScenario.id}】
+                    </h3>
+                    {isExternalScenario && (
+                      <span className="text-[10px] font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded">
+                        外部パック読み込み
                       </span>
-                      <div className="w-20 h-20 rounded-lg border border-purple-300 overflow-hidden bg-purple-50 flex items-center justify-center relative">
-                        {isProcessingAsset ? (
-                          <div className="w-5 h-5 border-2 border-purple-600 border-t-transparent rounded-full animate-spin"></div>
-                        ) : optimizedWebpPreview ? (
-                          <img src={optimizedWebpPreview} alt="Optimized preview" className="w-full h-full object-cover" />
-                        ) : (
-                          <span className="text-[9px] text-zinc-400">生成中...</span>
-                        )}
-                      </div>
-                    </div>
+                    )}
                   </div>
-
-                  <div className="flex-1 text-[10px] text-zinc-600 space-y-1 border-t sm:border-t-0 sm:border-l border-zinc-200 pt-2 sm:pt-0 sm:pl-4">
-                    <p className="font-bold text-purple-900">最適化画像がセットで生成されます</p>
-                    <p className="text-zinc-500 leading-relaxed">
-                      ゲーム本番再生時には自動的に軽量最適化版が適用され、表示のチラつきやネットワーク遅延を完全に回避します。設定画面ではいつでも原本と両方を確認できます。
-                    </p>
-                    <button
-                      onClick={handleAddAsset}
-                      disabled={!newAssetKey || !newAssetUrl}
-                      className="mt-2 py-2 px-4 bg-purple-600 hover:bg-purple-500 disabled:bg-zinc-300 text-white font-bold text-xs rounded-lg transition-all shadow cursor-pointer flex items-center gap-1.5"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>シナリオアセットに追加登録</span>
-                    </button>
-                  </div>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    シナリオ本文の冒頭に <code className="bg-zinc-100 px-1.5 py-0.5 rounded font-mono">【{activeScenario.id}】</code> と書くとこのアセットが使われます。
+                  </p>
                 </div>
-              )}
-            </div>
 
-            {/* Scenes config card boards */}
-            {activeScenario.scenes && Object.keys(activeScenario.scenes).length > 0 && (
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
-                    <Image className="w-4 h-4 text-purple-600" />
-                    シーン設定 (背景画像の切り替え)
-                  </h3>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {Object.entries(activeScenario.scenes).map(([sceneName, sceneUrl]: [string, string]) => (
-                    <div key={sceneName} className="border border-zinc-200 rounded-xl p-4 flex flex-col gap-3 bg-zinc-50/50">
-                      <div className="flex items-start gap-3">
-                        <div className="w-24 h-16 rounded-xl border border-zinc-200 overflow-hidden bg-white shrink-0 shadow relative group">
-                          {previewMode === 'optimized' ? (
-                            <OptimizedImage
-                              src={sceneUrl}
-                              alt={`Scene ${sceneName}`}
-                              optimizeOptions={{ maxWidth: 640, maxHeight: 400, quality: 0.82 }}
-                              className="w-full h-full object-cover cursor-pointer hover:opacity-80 transition-opacity"
-                              onClick={() => setExpandedImage({ url: sceneUrl, title: `【シーン】${sceneName}` })}
-                            />
-                          ) : (
-                            <img
-                              src={sceneUrl}
-                              alt={`Scene ${sceneName}`}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover cursor-pointer hover:opacity-80 transition-opacity"
-                              onClick={() => setExpandedImage({ url: sceneUrl, title: `【シーン】${sceneName}` })}
-                            />
-                          )}
-                          <span className={`absolute bottom-1 right-1 text-[8px] font-mono px-1 py-0.2 rounded font-bold ${previewMode === 'optimized' ? 'bg-purple-600 text-white' : 'bg-black/70 text-white'}`}>
-                            {previewMode === 'optimized' ? 'WebP再生用' : '原本'}
-                          </span>
-                        </div>
-                        <div className="flex-1 space-y-1">
-                          <div className="text-[10px] font-mono text-zinc-400">
-                            シーン名: <span className="text-zinc-700 font-bold font-sans bg-zinc-100 px-1 py-0.5 rounded">【シーン】{sceneName}</span>
-                          </div>
-                          <div>
-                            <label className="block text-[9px] font-bold text-zinc-500 mt-2 mb-0.5">画像URL</label>
-                            <input
-                              type="text"
-                              value={sceneUrl}
-                              readOnly
-                              className="w-full text-xs px-2 py-1 rounded border border-zinc-200 bg-zinc-100 text-zinc-500 font-mono cursor-not-allowed"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                <div className="flex items-center gap-2">
+                  <select
+                    value={activeScenario.themeColor || 'indigo'}
+                    onChange={(e) =>
+                      updateCurrentScenario((prev) => ({ ...prev, themeColor: e.target.value }))
+                    }
+                    className="px-2.5 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg font-bold text-zinc-700"
+                    title="テーマカラー"
+                  >
+                    {THEME_COLORS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        テーマ: {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteScenario(activeScenario.id)}
+                    className="p-2 text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg cursor-pointer transition-colors"
+                    title="このアセットを削除"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
-            )}
 
-            {/* Character list config card boards */}
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
-                  <User className="w-4 h-4 text-purple-600" />
-                  登場人物の設定 (キャラクタープロファイル)
-                </h3>
+              {/* Sub-navigation Tabs */}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('characters')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    activeSection === 'characters'
+                      ? 'bg-purple-600 text-white shadow-xs'
+                      : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  キャラクター ({charactersList.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('scenes')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    activeSection === 'scenes'
+                      ? 'bg-purple-600 text-white shadow-xs'
+                      : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  シーン・背景 ({scenesList.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('items')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    activeSection === 'items'
+                      ? 'bg-purple-600 text-white shadow-xs'
+                      : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                  }`}
+                >
+                  <Package className="w-3.5 h-3.5" />
+                  アイテム ({itemsList.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('packs')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    activeSection === 'packs'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  外部パックURL ({externalPackUrls.length})
+                </button>
               </div>
 
-              {Object.keys(activeScenario.characters).length === 0 ? (
-                <div className="text-center py-12 border-2 border-dashed border-zinc-200 rounded-xl text-zinc-400 text-xs">
-                  登場人物が登録されていません。
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {Object.entries(activeScenario.characters).map(([key, char]: [string, any]) => (
-                    <div key={key} className="border border-zinc-200 rounded-xl p-4 flex flex-col gap-3 bg-zinc-50/50 transition-all relative">
-                      
-                      {/* Key badge / Avatar mini form */}
-                      <div className="flex items-start gap-3">
-                        <div className="w-16 h-16 rounded-xl border border-zinc-200 overflow-hidden bg-white shrink-0 shadow relative group">
-                          {previewMode === 'optimized' ? (
-                            <OptimizedImage
-                              src={char.avatarUrl}
-                              alt={char.displayName}
-                              optimizeOptions={{ maxWidth: 300, maxHeight: 400, quality: 0.82 }}
-                              className="w-full h-full object-cover cursor-pointer hover:opacity-80 transition-opacity"
-                              onClick={() => setExpandedImage({ url: char.avatarUrl, title: `【キャラ】${char.displayName || char.key}` })}
-                            />
-                          ) : (
-                            <img
-                              src={char.avatarUrl}
-                              alt={char.displayName}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover cursor-pointer hover:opacity-80 transition-opacity"
-                              onClick={() => setExpandedImage({ url: char.avatarUrl, title: `【キャラ】${char.displayName || char.key}` })}
-                            />
-                          )}
-                          <span className={`absolute bottom-1 right-1 text-[7.5px] font-mono px-1 py-0.2 rounded font-bold ${previewMode === 'optimized' ? 'bg-purple-600 text-white' : 'bg-black/70 text-white'}`}>
-                            {previewMode === 'optimized' ? 'WebP' : '原本'}
-                          </span>
-                        </div>
-                        <div className="flex-1 space-y-1">
-                          <div className="text-[10px] font-mono text-zinc-400">
-                            ブログ紐付け名: <span className="text-zinc-700 font-bold font-sans bg-zinc-100 px-1 py-0.5 rounded">&#123;{char.key}&#125;</span>
-                          </div>
-                          <div>
-                            <label className="text-[10px] font-semibold text-zinc-500">ゲーム内表示名</label>
-                            <input
-                              type="text"
-                              value={char.displayName}
-                              readOnly
-                              className="w-full text-xs px-2 py-1 rounded border border-zinc-200 bg-zinc-100 text-zinc-500 cursor-not-allowed"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Detail configurations */}
-                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-200/50 text-[10px]">
-                        <div>
-                          <label className="block text-zinc-500 mb-0.5 font-bold">ブランド色</label>
-                          <div className="flex gap-1.5 items-center">
-                            <div className="w-5 h-5 rounded border border-zinc-300" style={{ backgroundColor: char.color }} />
-                            <span className="font-mono text-[9px] uppercase">{char.color}</span>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-zinc-500 mb-0.5 font-bold">立ち位置</label>
-                          <input
-                            title="Position"
-                            value={char.position === 'left' ? '左 (Left)' : char.position === 'right' ? '右 (Right)' : '中央 (Center)'}
-                            readOnly
-                            className="w-full text-[10px] px-1.5 py-0.5 rounded border border-zinc-200 bg-zinc-100 text-zinc-500 cursor-not-allowed"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Image custom URL */}
-                      <div>
-                        <label className="block text-[9px] font-bold text-zinc-500 mb-0.5">画像URL</label>
+              {/* Section: Characters */}
+              {activeSection === 'characters' && (
+                <div className="space-y-5">
+                  <form
+                    onSubmit={handleAddCharacter}
+                    className="bg-zinc-50 border border-zinc-200 rounded-xl p-4 space-y-3"
+                  >
+                    <h4 className="text-xs font-black text-zinc-800">キャラクターを追加</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                      <input
+                        type="text"
+                        value={newCharName}
+                        onChange={(e) => setNewCharName(e.target.value)}
+                        placeholder="キャラクター名（話者名）"
+                        className="px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg"
+                      />
+                      <select
+                        value={newCharPosition}
+                        onChange={(e) =>
+                          setNewCharPosition(e.target.value as 'left' | 'right' | 'center')
+                        }
+                        className="px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg"
+                      >
+                        <option value="left">立ち位置: 左</option>
+                        <option value="center">立ち位置: 中央</option>
+                        <option value="right">立ち位置: 右</option>
+                      </select>
+                      <div className="flex items-center gap-2 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5">
+                        <span className="text-[11px] text-zinc-500">名札色</span>
                         <input
-                          type="text"
-                          value={char.avatarUrl}
-                          readOnly
-                          className="w-full text-[10px] px-2 py-0.5 rounded border border-zinc-200 bg-zinc-100 text-zinc-400 font-mono cursor-not-allowed"
+                          type="color"
+                          value={newCharColor}
+                          onChange={(e) => setNewCharColor(e.target.value)}
+                          className="w-7 h-6 cursor-pointer border-0 bg-transparent"
                         />
                       </div>
+                      <label className="px-3 py-2 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg text-xs font-bold text-zinc-700 flex items-center justify-center gap-1.5 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        画像を選択
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              readAndOptimizeImage(
+                                f,
+                                { maxWidth: 640, maxHeight: 860, quality: 0.84 },
+                                setNewCharAvatarUrl
+                              );
+                            }
+                          }}
+                        />
+                      </label>
                     </div>
-                  ))}
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newCharAvatarUrl}
+                        onChange={(e) => setNewCharAvatarUrl(e.target.value)}
+                        placeholder="画像URL（または上のボタンからアップロード）"
+                        className="flex-1 px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg font-mono"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        追加
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {charactersList.map((char) => (
+                      <div
+                        key={char.key}
+                        className="border border-zinc-200 rounded-xl p-3.5 bg-white space-y-3 flex flex-col"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-16 h-20 rounded-lg bg-zinc-100 border border-zinc-200 overflow-hidden shrink-0">
+                            {char.avatarUrl ? (
+                              <OptimizedImage
+                                src={char.avatarUrl}
+                                alt={char.displayName || char.key}
+                                optimizeOptions={{ maxWidth: 256, maxHeight: 340, quality: 0.8 }}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-zinc-400 text-[10px]">
+                                No Image
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0 space-y-1.5">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-black text-zinc-900 truncate">
+                                {char.key}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCharacter(char.key)}
+                                className="p-1 text-zinc-400 hover:text-rose-600 cursor-pointer"
+                                title="削除"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="color"
+                                value={char.color || '#6366f1'}
+                                onChange={(e) =>
+                                  handleUpdateCharacter(char.key, { color: e.target.value })
+                                }
+                                className="w-6 h-6 rounded cursor-pointer border border-zinc-200"
+                                title="名札カラー"
+                              />
+                              <select
+                                value={char.position}
+                                onChange={(e) =>
+                                  handleUpdateCharacter(char.key, {
+                                    position: e.target.value as 'left' | 'right' | 'center',
+                                  })
+                                }
+                                className="flex-1 px-2 py-1 text-[11px] bg-zinc-50 border border-zinc-200 rounded"
+                              >
+                                <option value="left">左</option>
+                                <option value="center">中央</option>
+                                <option value="right">右</option>
+                              </select>
+                            </div>
+                            <label className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-700 hover:text-purple-900 cursor-pointer">
+                              <Upload className="w-3 h-3" />
+                              画像を差し替え
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) {
+                                    readAndOptimizeImage(
+                                      f,
+                                      { maxWidth: 640, maxHeight: 860, quality: 0.84 },
+                                      (url) => handleUpdateCharacter(char.key, { avatarUrl: url })
+                                    );
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
-            </div>
-          </>
-        ) : (
-          <div className="flex flex-col items-center justify-center py-20 text-zinc-400">
-            <Sliders className="w-12 h-12 mb-3 stroke-1" />
-            <p className="text-xs">表示できるシナリオ設定がありません。</p>
-          </div>
-        )}
-      </div>
 
-      {/* Expanded Image Modal with Comparison Tabs */}
-      {expandedImage && (
-        <div 
-          className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-4 backdrop-blur-md"
-          onClick={() => setExpandedImage(null)}
-        >
-          <div className="relative max-w-4xl w-full h-full flex flex-col items-center justify-center gap-3" onClick={(e) => e.stopPropagation()}>
-            <button 
-              className="absolute top-2 right-2 z-50 text-white bg-zinc-800/80 p-2 rounded-full hover:bg-zinc-700 transition-colors cursor-pointer"
-              onClick={() => setExpandedImage(null)}
-            >
-              <X className="w-6 h-6" />
-            </button>
+              {/* Section: Scenes */}
+              {activeSection === 'scenes' && (
+                <div className="space-y-5">
+                  <form
+                    onSubmit={handleAddScene}
+                    className="bg-zinc-50 border border-zinc-200 rounded-xl p-4 space-y-3"
+                  >
+                    <h4 className="text-xs font-black text-zinc-800">シーン（背景）を追加</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        value={newSceneName}
+                        onChange={(e) => setNewSceneName(e.target.value)}
+                        placeholder="シーン名（例: 標準、森の中）"
+                        className="px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg"
+                      />
+                      <label className="px-3 py-2 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg text-xs font-bold text-zinc-700 flex items-center justify-center gap-1.5 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        背景画像をアップロード
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              readAndOptimizeImage(
+                                f,
+                                { maxWidth: 1280, maxHeight: 960, quality: 0.84 },
+                                setNewSceneUrl
+                              );
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        シーンを追加
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={newSceneUrl}
+                      onChange={(e) => setNewSceneUrl(e.target.value)}
+                      placeholder="背景画像URL（または上のボタンからアップロード）"
+                      className="w-full px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg font-mono"
+                    />
+                  </form>
 
-            {/* Modal Title & Tab Controls */}
-            <div className="bg-zinc-900 border border-zinc-800 px-4 py-2 rounded-2xl flex flex-wrap items-center justify-between gap-3 w-full max-w-xl">
-              <span className="text-xs font-bold text-white tracking-wide truncate max-w-[200px]">
-                {expandedImage.title}
-              </span>
-
-              <div className="flex bg-black/60 p-1 rounded-xl border border-zinc-800 text-[10px]">
-                <button
-                  onClick={() => setModalMode('optimized')}
-                  className={`px-3 py-1 font-bold rounded-lg transition-all cursor-pointer ${
-                    modalMode === 'optimized' ? 'bg-purple-600 text-white shadow' : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  再生用軽量WebP
-                </button>
-                <button
-                  onClick={() => setModalMode('original')}
-                  className={`px-3 py-1 font-bold rounded-lg transition-all cursor-pointer ${
-                    modalMode === 'original' ? 'bg-purple-600 text-white shadow' : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  高画質原本
-                </button>
-              </div>
-            </div>
-
-            {/* Image display */}
-            <div className="flex-1 flex items-center justify-center overflow-hidden w-full max-h-[75vh]">
-              {modalMode === 'optimized' ? (
-                <OptimizedImage 
-                  src={expandedImage.url} 
-                  alt="Expanded view" 
-                  optimizeOptions={{ maxWidth: 1024, maxHeight: 1024, quality: 0.85 }}
-                  className="max-w-full max-h-full object-contain drop-shadow-2xl rounded-xl border border-purple-500/30"
-                />
-              ) : (
-                <img 
-                  src={expandedImage.url} 
-                  alt="Expanded original view" 
-                  className="max-w-full max-h-full object-contain drop-shadow-2xl rounded-xl border border-zinc-700"
-                  referrerPolicy="no-referrer"
-                />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {scenesList.map(([sceneName, sceneUrl]) => (
+                      <div
+                        key={sceneName}
+                        className="border border-zinc-200 rounded-xl overflow-hidden bg-white flex flex-col"
+                      >
+                        <div className="aspect-video bg-zinc-900 relative overflow-hidden">
+                          <OptimizedImage
+                            src={sceneUrl}
+                            alt={sceneName}
+                            optimizeOptions={{ maxWidth: 640, maxHeight: 360, quality: 0.8 }}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="p-3 flex items-center justify-between gap-2">
+                          <span className="text-xs font-black text-zinc-900 truncate">
+                            {sceneName}
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <label className="text-[10px] font-bold text-purple-700 hover:text-purple-900 cursor-pointer flex items-center gap-1">
+                              <Upload className="w-3 h-3" />
+                              変更
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) {
+                                    readAndOptimizeImage(
+                                      f,
+                                      { maxWidth: 1280, maxHeight: 960, quality: 0.84 },
+                                      (url) => handleUpdateScene(sceneName, url)
+                                    );
+                                  }
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteScene(sceneName)}
+                              className="p-1 text-zinc-400 hover:text-rose-600 cursor-pointer"
+                              title="削除"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
-            </div>
 
-            <p className="text-[10px] text-zinc-400 font-mono text-center">
-              {modalMode === 'optimized' ? '※ ゲーム本番で再生される高速WebP表示です' : '※ 元の高精度オリジナル画像データです'}
-            </p>
-          </div>
-        </div>
-      )}
+              {/* Section: Items */}
+              {activeSection === 'items' && (
+                <div className="space-y-5">
+                  <form
+                    onSubmit={handleAddItem}
+                    className="bg-zinc-50 border border-zinc-200 rounded-xl p-4 space-y-3"
+                  >
+                    <h4 className="text-xs font-black text-zinc-800">アイテムを追加</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        value={newItemName}
+                        onChange={(e) => setNewItemName(e.target.value)}
+                        placeholder="アイテム名（例: 破滅の石）"
+                        className="px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg"
+                      />
+                      <label className="px-3 py-2 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg text-xs font-bold text-zinc-700 flex items-center justify-center gap-1.5 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        アイテム画像をアップロード
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              readAndOptimizeImage(
+                                f,
+                                { maxWidth: 640, maxHeight: 640, quality: 0.85 },
+                                setNewItemUrl
+                              );
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        アイテムを追加
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={newItemUrl}
+                      onChange={(e) => setNewItemUrl(e.target.value)}
+                      placeholder="アイテム画像URL（または上のボタンからアップロード）"
+                      className="w-full px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg font-mono"
+                    />
+                  </form>
+
+                  {itemsList.length === 0 ? (
+                    <div className="text-center py-10 text-xs text-zinc-400 border border-dashed border-zinc-200 rounded-xl">
+                      このアセットにはまだアイテムが登録されていません。
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                      {itemsList.map((item) => (
+                        <div
+                          key={item.key}
+                          className="border border-zinc-200 rounded-xl p-3 bg-white flex items-center gap-3"
+                        >
+                          <div className="w-16 h-16 rounded-lg bg-zinc-50 border border-zinc-200 overflow-hidden shrink-0">
+                            <OptimizedImage
+                              src={item.imageUrl}
+                              alt={item.name}
+                              optimizeOptions={{ maxWidth: 256, maxHeight: 256, quality: 0.85 }}
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+                          <div className="flex-1 min-w-0 space-y-1.5">
+                            <div className="flex items-start justify-between gap-1">
+                              <span className="text-xs font-black text-zinc-900 break-all leading-snug">
+                                {item.name}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteItem(item.key)}
+                                className="p-1 text-zinc-400 hover:text-rose-600 cursor-pointer shrink-0"
+                                title="削除"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <label className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-700 hover:text-purple-900 cursor-pointer">
+                              <Upload className="w-3 h-3" />
+                              画像を差し替え
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) {
+                                    readAndOptimizeImage(
+                                      f,
+                                      { maxWidth: 640, maxHeight: 640, quality: 0.85 },
+                                      (url) => handleUpdateItem(item.key, { imageUrl: url })
+                                    );
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Section: External URL Packs */}
+              {activeSection === 'packs' && (
+                <div className="space-y-4">
+                  <form
+                    onSubmit={handleSubmitExternalPack}
+                    className="bg-blue-50/70 border border-blue-200 rounded-xl p-4 space-y-3"
+                  >
+                    <div>
+                      <h4 className="text-xs font-black text-blue-950">
+                        外部アセットパック（pack.json）URLを読み込む
+                      </h4>
+                      <p className="text-[11px] text-blue-900/80 mt-1">
+                        GitHub Pages や raw.githubusercontent.com 等に公開した <code className="bg-blue-100 px-1 rounded">pack.json</code> のURLを追加できます。
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={packUrlInput}
+                        onChange={(e) => setPackUrlInput(e.target.value)}
+                        placeholder="https://example.github.io/my-assets/pack.json"
+                        className="flex-1 px-3 py-2 text-xs bg-white border border-blue-200 rounded-lg font-mono"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isAddingPack}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        {isAddingPack ? '読込中...' : '読み込む'}
+                      </button>
+                    </div>
+                    {packMessage && (
+                      <div
+                        className={`text-xs font-bold flex items-center gap-1.5 ${
+                          packMessage.type === 'ok' ? 'text-emerald-700' : 'text-rose-700'
+                        }`}
+                      >
+                        {packMessage.type === 'ok' ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <AlertCircle className="w-3.5 h-3.5" />
+                        )}
+                        <span>{packMessage.text}</span>
+                      </div>
+                    )}
+                  </form>
+
+                  <div className="space-y-2">
+                    {externalPackUrls.length === 0 ? (
+                      <div className="text-center py-8 text-xs text-zinc-400 border border-dashed border-zinc-200 rounded-xl">
+                        登録されている外部パックURLはありません。
+                      </div>
+                    ) : (
+                      externalPackUrls.map((url) => {
+                        const st = externalPackStatuses[url];
+                        return (
+                          <div
+                            key={url}
+                            className="border border-zinc-200 rounded-xl p-3.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                                    st?.status === 'loaded'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : st?.status === 'error'
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-zinc-100 text-zinc-600'
+                                  }`}
+                                >
+                                  {st?.status === 'loaded'
+                                    ? '読込済'
+                                    : st?.status === 'error'
+                                      ? 'エラー'
+                                      : '読込中'}
+                                </span>
+                                <span className="text-xs font-mono text-zinc-700 truncate">
+                                  {url}
+                                </span>
+                              </div>
+                              {st?.scenarioIds && st.scenarioIds.length > 0 && (
+                                <div className="text-[11px] text-zinc-500">
+                                  含まれるアセット: {st.scenarioIds.join(', ')}
+                                </div>
+                              )}
+                              {st?.error && (
+                                <div className="text-[11px] text-rose-600">{st.error}</div>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => navigator.clipboard.writeText(url)}
+                                className="p-2 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                                title="URLをコピー"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <a
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="p-2 text-zinc-500 hover:bg-zinc-100 rounded-lg"
+                                title="URLを開く"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                              {onRefreshExternalPack && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRefreshExternalPack(url)}
+                                  className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                  title="再読み込み"
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {onRemoveExternalPack && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRemoveExternalPack(url)}
+                                  className="p-2 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                  title="削除"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="text-center py-12 text-sm text-zinc-400">
+              左のリストからアセットを選択するか、新しく作成してください。
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
