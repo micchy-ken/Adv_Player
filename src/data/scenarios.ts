@@ -83,6 +83,8 @@ import PlushJeanDollUrl from '../assets/images/plush_jean_doll_1797254852393.jpg
 import ChalkBlackboardManaUrl from '../assets/images/chalk_blackboard_mana_1797254850342.jpg';
 import RitualSilverDaggerUrl from '../assets/images/ritual_silver_dagger_1797307512995.jpg';
 import MagicCommunicationMirrorUrl from '../assets/images/magic_communication_mirror_1797255215515.jpg';
+import DragonGateMageUrl from '../assets/images/dragon_gate_mage_1797317864673.jpg';
+import TedMansionGuestroomUrl from '../assets/images/ted_mansion_guestroom_1797317865434.jpg';
 
 import CastleTownEmptyUrl from '../assets/images/castle_town_empty_1782344247711.jpg';
 import FantasyGreatswordUrl from '../assets/images/fantasy_greatsword_1782344266255.jpg';
@@ -498,6 +500,13 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
         avatarUrl: DemonRealmBeastUrl,
         color: "#1e1b4b", // indigo-950
         position: "right"
+      },
+      "龍の門の魔導士": {
+        key: "龍の門の魔導士",
+        displayName: "龍の門の魔導士",
+        avatarUrl: DragonGateMageUrl,
+        color: "#475569", // slate-600
+        position: "right"
       }
     },
     scenes: {
@@ -516,6 +525,7 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
       "夜の暗い森（深夜）": PitchDarkForestUrl,
       "黒い森（焼けた魔の森）": ScorchedBlackForestUrl,
       "飛空挺の甲板（夕暮れ）": AirshipDeckSunsetUrl,
+      "テッドの豪邸の客室": TedMansionGuestroomUrl,
       "テッドの豪邸の客室（夜・炎上）": TedMansionFireUrl,
       "女神イシュイルの神殿・外観（荒廃）": IshuilTempleRuinsUrl,
       "女神イシュイルの神殿・内部（祭壇）": IshuilTempleAltarUrl
