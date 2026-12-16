@@ -65,6 +65,17 @@ const MESSAGE_SIZE_STYLES: Record<
   },
 };
 
+const LANDSCAPE_CINEMA_MESSAGE_STYLE = {
+  footerPadding: 'pt-[1.5vh] pb-[2.8vh] px-[3vw]',
+  containerMaxWidth: 'max-w-none',
+  boxClass: 'px-[2.5vw] py-[2.4vh] min-h-[24vh] max-h-[38vh]',
+  badgeClass: '-top-[2.6vh] left-[2.5vw] px-[1.5vw] py-[0.5vh] text-[2.6vh] leading-tight',
+  textClass: 'text-[5vh] leading-[1.45] font-bold tracking-wide mt-[1vh]',
+  waitTextClass: 'text-[3.5vh]',
+  cursorClass: 'w-[0.75vh] h-[4.5vh]',
+  logTextClass: 'text-base',
+};
+
 declare global {
   interface Window {
     __STORY_FINISHED__?: boolean;
@@ -214,6 +225,7 @@ export default function AdventureGameView({
     !isSmartphone && windowSize.width > windowSize.height && windowSize.width >= 768;
 
   const [rawMessageSize, setMessageSize] = useLocalStorage<MessageSize>('adventure-message-size', 'small');
+  const isLandscapeCinema = cinemaMode && isPcScreen;
   const messageSize: MessageSize = cinemaMode
     ? isPcScreen
       ? 'small'
@@ -221,7 +233,9 @@ export default function AdventureGameView({
     : rawMessageSize === 'small' || rawMessageSize === 'medium' || rawMessageSize === 'large'
       ? rawMessageSize
       : 'small';
-  const msgStyle = MESSAGE_SIZE_STYLES[messageSize];
+  const msgStyle = isLandscapeCinema
+    ? LANDSCAPE_CINEMA_MESSAGE_STYLE
+    : MESSAGE_SIZE_STYLES[messageSize];
 
   const isMainStoryActive = isStarted && !isEnded && (!cinemaMode || cinemaPhase === 'playing');
   const cinemaAssetName =
