@@ -47,11 +47,11 @@ const MESSAGE_SIZE_STYLES: Record<
     footerPadding: 'pt-2 pb-2.5 sm:pt-4 sm:pb-5 px-2.5 sm:px-6 md:px-8',
     containerMaxWidth: 'max-w-5xl',
     boxClass: 'p-4 sm:p-6 md:p-7 min-h-[130px] sm:min-h-[170px] md:min-h-[190px] max-h-[42dvh] sm:max-h-[44dvh]',
-    badgeClass: '-top-3.5 left-4 sm:left-6 px-3.5 sm:px-5 py-0.5 sm:py-1 text-xs sm:text-sm',
-    textClass: 'text-sm sm:text-lg md:text-xl leading-relaxed font-semibold sm:font-bold tracking-wide mt-2 sm:mt-2.5',
-    waitTextClass: 'text-xs sm:text-base',
-    cursorClass: 'w-2 h-4 sm:h-5',
-    logTextClass: 'text-sm',
+    badgeClass: '-top-3.5 sm:-top-4 left-4 sm:left-6 px-3.5 sm:px-5 py-0.5 sm:py-1 text-[13px] sm:text-base',
+    textClass: 'text-[17px] sm:text-[22px] md:text-2xl leading-relaxed font-semibold sm:font-bold tracking-wide mt-2 sm:mt-2.5',
+    waitTextClass: 'text-sm sm:text-[19px]',
+    cursorClass: 'w-2 h-5 sm:h-6',
+    logTextClass: 'text-base',
   },
   large: {
     footerPadding: 'pt-1.5 pb-2 sm:pt-3 sm:pb-4 px-2 sm:px-5 md:px-8',
@@ -1801,9 +1801,7 @@ export default function AdventureGameView({
         }`}
       >
         <div
-          className={`w-full mx-auto flex flex-col gap-2 sm:gap-2.5 pointer-events-auto transition-all duration-300 ${
-            cinemaMode ? 'max-w-none' : msgStyle.containerMaxWidth
-          }`}
+          className={`w-full mx-auto flex flex-col gap-2 sm:gap-2.5 pointer-events-auto transition-all duration-300 ${msgStyle.containerMaxWidth}`}
         >
           
           {/* Sub-Controller Rails (hidden in minimalUI mode) */}
