@@ -10,8 +10,8 @@ import MaleSubordinateUrl from '../assets/images/anime_male_subordinate_17817465
 
 import PrincessUrl from '../assets/images/anime_princess_character_1781857495287.jpg';
 import KnightUrl from '../assets/images/anime_knight_character_1781857508769.jpg';
-import HeroUrl from '../assets/images/anime_knight_character_1781857508769.jpg';
-import DemonKingUrl from '../assets/images/demon_realm_beast_1797237880250.jpg';
+import HeroUrl from '../assets/images/anime_hero_character_1781857522707.jpg';
+import DemonKingUrl from '../assets/images/anime_demon_king_character_1781857533496.jpg';
 import FantasyBgUrl from '../assets/images/anime_fantasy_road_background_1781857544323.jpg';
 import MedievalPalaceUrl from '../assets/images/medieval_palace_1782112684164.jpg';
 
@@ -22,7 +22,7 @@ import DvergUrl from '../assets/images/anime_warrior_dverg_1782089508987.jpg';
 import AlUrl from '../assets/images/anime_cat_fairy_al_1782089520532.jpg';
 import RuggedMountainPathUrl from '../assets/images/rugged_mountain_path_1782112671288.jpg';
 
-import MysteriousWomanLightUrl from '../assets/images/goddess_ishuil_portrait_1797237878857.jpg';
+import MysteriousWomanLightUrl from '../assets/images/mysterious_woman_light_white_1782171906086.jpg';
 import TavernCafeUpdatedUrl from '../assets/images/fantasy_tavern_cafe_1782171567215.jpg';
 import MountainPathUpdatedUrl from '../assets/images/fantasy_mountain_path_1782171580450.jpg';
 import OgreUrl from '../assets/images/fantasy_ogre_portrait_1782187122969.jpg';
@@ -31,29 +31,29 @@ import FernandaUrl from '../assets/images/fernanda_revealed_warm_1782196252219.j
 import DianeUrl from '../assets/images/diane_younger_1782194161290.jpg';
 import FantasyPlainsUrl from '../assets/images/fantasy_plains_background_1782199323597.jpg';
 
-import AnimeMageUrl from '../assets/images/anime_wizard_jean_1784763752830.jpg';
-import AnimeMysteriousManUrl from '../assets/images/human_male_silhouette_1782368530945.jpg';
+import AnimeMageUrl from '../assets/images/anime_mage_bust_up_1782273986131.jpg';
+import AnimeMysteriousManUrl from '../assets/images/anime_mysterious_man_bust_up_1782273999879.jpg';
 import AnimeLarsModernUrl from '../assets/images/anime_lars_modern.jpg';
 import AnimeCityCrowdBgUrl from '../assets/images/anime_city_crowd_bg_1782274016880.jpg';
 import AnimeMedievalForestBgUrl from '../assets/images/anime_medieval_forest_bg_1782274030440.jpg';
 import AnimeCaveInteriorBgUrl from '../assets/images/anime_cave_interior_bg_1782274043186.jpg';
 
-import AnimeHouseGardenBgUrl from '../assets/images/kamu_park_bg_1796131073417.jpg';
+import AnimeHouseGardenBgUrl from '../assets/images/anime_house_garden_bg_1782275882765.jpg';
 import PopAlienKamuUrl from '../assets/images/kimo_alien_kamu_1782367685256.jpg';
 import PopAlienMuniUrl from '../assets/images/kimo_alien_muni_1782367700181.jpg';
 import PopAliensTogetherUrl from '../assets/images/kimo_aliens_pair_1782367716150.jpg';
 
 import AnimeMineBgUrl from '../assets/images/anime_mine_background_1784271457445.jpg';
 import MaruoUrl from '../assets/images/anime_maruo_construction_1784271472923.jpg';
-import MaruoAfterUrl from '../assets/images/anime_maruo_construction_1784271472923.jpg';
+import MaruoAfterUrl from '../assets/images/anime_maruo_after_handsome_1784271485663.jpg';
 import AnimeDetectiveShojiUrl from '../assets/images/anime_detective_shoji_1784274378913.jpg';
 import AnimeMedievalVillageBgUrl from '../assets/images/anime_medieval_village_bg_1784763737965.jpg';
 import AnimeWizardJeanUrl from '../assets/images/jean_black_mage_1797236909632.jpg';
-import JeanBoyhoodApprenticeUrl from '../assets/images/jean_boyhood_apprentice_1797307510201.jpg';
+import JeanBoyhoodApprenticeUrl from '../assets/images/jean_boyhood_apprentice_1797257640484.jpg';
 import AnimeBoyIssueUrl from '../assets/images/issue_tied_hair_1797236911771.jpg';
 import AnimeGirlIssueUrl from '../assets/images/issue_female_form_1797236910953.jpg';
 import DindElderButlerUrl from '../assets/images/dind_elder_butler_1797237358033.jpg';
-import WolfBlackCrowUrl from '../assets/images/wolf_black_crow_1797307510502.jpg';
+import WolfBlackCrowUrl from '../assets/images/wolf_black_crow_1797237359063.jpg';
 import TedMedievalRuffianUrl from '../assets/images/ted_medieval_ruffian_1797237360247.jpg';
 import GiriHoodedMageUrl from '../assets/images/giri_hooded_mage_1797237361729.jpg';
 import TeraSilverExecutiveUrl from '../assets/images/tera_silver_executive_1797237362107.jpg';
@@ -69,19 +69,19 @@ import IssueHouseRoadUrl from '../assets/images/issue_house_road_1797253967997.j
 import DeepGreenForestUrl from '../assets/images/deep_green_forest_1797253968533.jpg';
 import ForestManaVisionUrl from '../assets/images/forest_mana_vision_1797253974371.jpg';
 import ClearForestLakeUrl from '../assets/images/clear_forest_lake_1797253972193.jpg';
-import PitchDarkForestUrl from '../assets/images/pitch_dark_forest_1797307512672.jpg';
+import PitchDarkForestUrl from '../assets/images/pitch_dark_forest_1797253970756.jpg';
 import ScorchedBlackForestUrl from '../assets/images/scorched_black_forest_1797254325511.jpg';
 import AirshipDeckSunsetUrl from '../assets/images/airship_deck_sunset_1797254329219.jpg';
 import TedMansionFireUrl from '../assets/images/ted_mansion_fire_1797254329575.jpg';
 import IshuilTempleRuinsUrl from '../assets/images/ishuil_temple_ruins_1797254331693.jpg';
 import IshuilTempleAltarUrl from '../assets/images/ishuil_temple_altar_1797254332124.jpg';
-import StoneOfRuinUrl from '../assets/images/stone_of_ruin_1797307511010.jpg';
+import StoneOfRuinUrl from '../assets/images/stone_of_ruin_1797254850308.jpg';
 import StoneOfRuinPendantUrl from '../assets/images/stone_of_ruin_pendant_1797254848694.jpg';
 import DragonGateEmblemUrl from '../assets/images/dragon_gate_emblem_1797254848111.jpg';
 import IssueHairTieUrl from '../assets/images/issue_hair_tie_1797254850334.jpg';
 import PlushJeanDollUrl from '../assets/images/plush_jean_doll_1797254852393.jpg';
 import ChalkBlackboardManaUrl from '../assets/images/chalk_blackboard_mana_1797254850342.jpg';
-import RitualSilverDaggerUrl from '../assets/images/ritual_silver_dagger_1797307512995.jpg';
+import RitualSilverDaggerUrl from '../assets/images/ritual_silver_dagger_1797255213836.jpg';
 import MagicCommunicationMirrorUrl from '../assets/images/magic_communication_mirror_1797255215515.jpg';
 import DragonGateMageUrl from '../assets/images/dragon_gate_mage_1797317864673.jpg';
 import TedMansionGuestroomUrl from '../assets/images/ted_mansion_guestroom_1797317865434.jpg';
@@ -102,16 +102,16 @@ import HumanFemaleSilhouetteUrl from '../assets/images/human_female_silhouette_1
 import AnimeAkiUrl from '../assets/images/anime_aki_highschool_girl_1782456499877.jpg';
 import AnimeAzarashiUrl from '../assets/images/anime_azarashi_otaku_boy_1782456515245.jpg';
 import AnimeYokoUrl from '../assets/images/anime_yoko_bob_girl_1782456527259.jpg';
-import AnimeDelinquentTrioUrl from '../assets/images/human_male_silhouette_1782368530945.jpg';
+import AnimeDelinquentTrioUrl from '../assets/images/anime_delinquent_trio_1782456543516.jpg';
 
 import StudyRoomBgUrl from '../assets/images/study_room_bg_1796126216155.jpg';
-import HibikiPortraitUrl from '../assets/images/human_male_silhouette_1782368530945.jpg';
-import SatoshiHorrorPortraitUrl from '../assets/images/satoshi_uncanny_horror_1796130286869.jpg';
+import HibikiPortraitUrl from '../assets/images/hibiki_portrait_1796126217329.jpg';
+import SatoshiHorrorPortraitUrl from '../assets/images/satoshi_custom_horror.png';
 import KamuParkBgUrl from '../assets/images/kamu_park_bg_1796131073417.jpg';
 import KamuTownBgUrl from '../assets/images/kamu_town_bg_1796131073211.jpg';
 import AnimeAtsushiUrl from '../assets/images/anime_atsushi_portrait_1796131364077.jpg';
 
-import PressConferenceBgUrl from '../assets/images/press_conference_bg_1797307513257.jpg';
+import PressConferenceBgUrl from '../assets/images/press_conference_bg_1797236180840.jpg';
 import PresidentWhiteSuitUrl from '../assets/images/president_white_suit_1797236180356.jpg';
 import FemaleReporterGlassesUrl from '../assets/images/female_reporter_glasses_1797236181840.jpg';
 
