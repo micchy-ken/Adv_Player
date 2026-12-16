@@ -223,7 +223,13 @@ export default function AdventureGameView({
   const msgStyle = MESSAGE_SIZE_STYLES[messageSize];
 
   const isMainStoryActive = isStarted && !isEnded && (!cinemaMode || cinemaPhase === 'playing');
-  const cinemaTitleText = (scenario.title && scenario.title.trim()) || config.name || config.id;
+  const cinemaAssetName =
+    (config.name && config.name.trim()) ||
+    (config.id && config.id.trim()) ||
+    (scenario.id && scenario.id.trim()) ||
+    '';
+  const cinemaTitleText = (scenario.title && scenario.title.trim()) || cinemaAssetName;
+  const showCinemaAssetName = Boolean(cinemaAssetName && cinemaTitleText !== cinemaAssetName);
 
   // Reset global story completion flag and playback state whenever a new scenario loads
   const prevScenarioRef = useRef(scenario);
@@ -1412,15 +1418,22 @@ export default function AdventureGameView({
             id="cinema-title-card-overlay"
             onClick={(e) => e.stopPropagation()}
           >
-            <motion.h1
+            <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.45, ease: 'easeOut' }}
-              className="text-[clamp(1.75rem,5.8vmin,4.25rem)] font-black text-white tracking-[0.12em] leading-snug break-words max-w-[84vw]"
+              className="flex flex-col items-center justify-center gap-[clamp(0.75rem,2.4vmin,1.75rem)] max-w-[84vw]"
             >
-              {cinemaTitleText}
-            </motion.h1>
+              {showCinemaAssetName && (
+                <p className="text-[clamp(1rem,2.8vmin,1.85rem)] font-bold text-zinc-300 tracking-[0.18em] leading-snug break-words">
+                  {cinemaAssetName}
+                </p>
+              )}
+              <h1 className="text-[clamp(1.75rem,5.8vmin,4.25rem)] font-black text-white tracking-[0.12em] leading-snug break-words">
+                {cinemaTitleText}
+              </h1>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
