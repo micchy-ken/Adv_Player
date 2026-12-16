@@ -8,6 +8,7 @@ import { ParsedScenario, ScenarioConfig, DialogueItem, CharacterConfig } from '.
 import { motion, AnimatePresence } from 'motion/react';
 import { Play, Pause, RotateCcw, Volume2, VolumeX, X, ChevronRight, CornerDownLeft, Eye, MessageSquare, FastForward, Compass } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
+import { getOptimizedImageUrl } from '../utils/imageOptimizer';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 
 type MessageSize = 'small' | 'medium' | 'large';
@@ -189,7 +190,7 @@ export default function AdventureGameView({
   initialMuted = false,
   loop = false
 }: AdventureGameViewProps) {
-  const [isStarted, setIsStarted] = useState(() => Boolean(skipIntro));
+  const [isStarted, setIsStarted] = useState(() => Boolean(skipIntro || cinemaMode));
   const [currentIndex, setCurrentIndex] = useState(0);
   const [typedText, setTypedText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
@@ -199,6 +200,9 @@ export default function AdventureGameView({
   const [showLog, setShowLog] = useState(false);
   const [isEnded, setIsEnded] = useState(false);
   const [canClose, setCanClose] = useState(false);
+  const [cinemaPhase, setCinemaPhase] = useState<'title' | 'playing' | 'end'>(() =>
+    cinemaMode ? 'title' : 'playing'
+  );
   const [windowSize, setWindowSize] = useState({
     width: typeof window !== 'undefined' ? window.innerWidth : 1024,
     height: typeof window !== 'undefined' ? window.innerHeight : 768
@@ -218,12 +222,39 @@ export default function AdventureGameView({
       : 'small';
   const msgStyle = MESSAGE_SIZE_STYLES[messageSize];
 
-  // Reset global story completion flag whenever a scenario loads
+  const isMainStoryActive = isStarted && !isEnded && (!cinemaMode || cinemaPhase === 'playing');
+  const cinemaTitleText = (scenario.title && scenario.title.trim()) || config.name || config.id;
+
+  // Reset global story completion flag and playback state whenever a new scenario loads
+  const prevScenarioRef = useRef(scenario);
   useEffect(() => {
     if (typeof window !== 'undefined') {
       window.__STORY_FINISHED__ = false;
     }
-  }, [scenario]);
+    if (prevScenarioRef.current !== scenario) {
+      prevScenarioRef.current = scenario;
+      if (typewriterTimer.current) {
+        clearInterval(typewriterTimer.current);
+        typewriterTimer.current = null;
+      }
+      setCurrentIndex(0);
+      setSegmentIndex(0);
+      setTypedText('');
+      setIsTyping(false);
+      setBacklog([]);
+      setIsEnded(false);
+      setIsSkip(false);
+      setIsAutoplay(Boolean(initialAutoplay));
+      setIsStarted(Boolean(skipIntro || cinemaMode));
+      setCinemaPhase(cinemaMode ? 'title' : 'playing');
+    }
+  }, [scenario, cinemaMode, skipIntro, initialAutoplay]);
+
+  // Index of the first dialogue message in the scenario (for cinemaMode +1s first message hold)
+  const firstDialogueIndex = useMemo(
+    () => scenario.items.findIndex((item) => item.type === 'dialogue'),
+    [scenario.items]
+  );
 
   // Keep screen awake via Screen Wake Lock API during cinemaMode until scenario finishes
   useEffect(() => {
@@ -575,9 +606,143 @@ export default function AdventureGameView({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isStarted, cinemaMode, onClose]);
 
-  // Preload asset images to ensure smooth transitions
+  // Cinema mode Title Card: preload all images used by the scenario (min 1.5s display, max 5s wait)
   useEffect(() => {
-    if (!isStarted) {
+    if (!cinemaMode || cinemaPhase !== 'title') return;
+
+    let cancelled = false;
+    let minTimer: ReturnType<typeof setTimeout> | null = null;
+    let maxTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const sceneUrls = new Set<string>();
+    const charUrls = new Set<string>();
+    const itemUrls = new Set<string>();
+
+    // Default background
+    if (config.scenes?.['標準']) {
+      sceneUrls.add(config.scenes['標準']);
+    }
+
+    // Initial characters
+    if (scenario.initialCharacters && scenario.initialCharacters.length > 0) {
+      if (scenario.initialCharacters[0] !== 'なし' && scenario.initialCharacters[0] !== '無し') {
+        scenario.initialCharacters.forEach((name) => {
+          const charCfg = findCharacterConfig(name);
+          if (charCfg?.avatarUrl) charUrls.add(charCfg.avatarUrl);
+        });
+      }
+    }
+
+    // Scan every step in the scenario for scenes, characters, and items
+    scenario.items.forEach((item) => {
+      if (item.type === 'scene-change' && item.sceneName) {
+        let targetSceneConfig = config;
+        let cleanSceneName = item.sceneName.trim();
+        const assetMatch = cleanSceneName.match(/^(?:[（\(](.*?)[）\)])?\s*(.*)$/);
+        if (assetMatch && assetMatch[1]) {
+          const assetInfo = assetMatch[1].trim();
+          const actualScene = assetMatch[2].trim();
+          if (allConfigs?.[assetInfo]) {
+            targetSceneConfig = allConfigs[assetInfo];
+            cleanSceneName = actualScene;
+          }
+        }
+        if (cleanSceneName !== '白' && cleanSceneName !== '黒') {
+          const resolvedBg =
+            targetSceneConfig.scenes?.[cleanSceneName] ||
+            allConfigs?.['汎用']?.scenes?.[cleanSceneName];
+          if (resolvedBg) sceneUrls.add(resolvedBg);
+        }
+      }
+
+      if (item.speaker) {
+        const charCfg = findCharacterConfig(item.speaker);
+        if (charCfg?.avatarUrl) charUrls.add(charCfg.avatarUrl);
+      }
+
+      if (item.type === 'characters-change' && item.characters) {
+        item.characters.forEach((name) => {
+          if (name === 'なし' || name === '無し') return;
+          const charCfg = findCharacterConfig(name);
+          if (charCfg?.avatarUrl) charUrls.add(charCfg.avatarUrl);
+        });
+      }
+
+      if (item.type === 'show-item' && item.itemName) {
+        const itemCfg =
+          config.items?.[item.itemName] || allConfigs?.['汎用']?.items?.[item.itemName];
+        if (itemCfg?.imageUrl) itemUrls.add(itemCfg.imageUrl);
+      }
+    });
+
+    const preloadAndDecode = async (
+      src: string,
+      opts: { maxWidth: number; maxHeight: number; quality: number }
+    ) => {
+      try {
+        const optimizedUrl = await getOptimizedImageUrl(src, opts);
+        await new Promise<void>((resolve) => {
+          const img = new Image();
+          img.referrerPolicy = 'no-referrer';
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+          img.src = optimizedUrl || src;
+        });
+      } catch {
+        // Ignore individual asset failure so playback never blocks
+      }
+    };
+
+    const preloadTasks: Promise<void>[] = [
+      ...Array.from(sceneUrls).map((url) =>
+        preloadAndDecode(url, { maxWidth: 1920, maxHeight: 1920, quality: 0.92 })
+      ),
+      ...Array.from(charUrls).map((url) =>
+        preloadAndDecode(url, { maxWidth: 1024, maxHeight: 1365, quality: 0.92 })
+      ),
+      ...Array.from(itemUrls).map((url) =>
+        preloadAndDecode(url, { maxWidth: 512, maxHeight: 512, quality: 0.85 })
+      ),
+    ];
+
+    const minDisplayPromise = new Promise<void>((resolve) => {
+      minTimer = setTimeout(resolve, 1500);
+    });
+    const maxWaitPromise = new Promise<void>((resolve) => {
+      maxTimer = setTimeout(resolve, 5000);
+    });
+    const preloadAllPromise = Promise.allSettled(preloadTasks).then(() => {});
+
+    Promise.race([
+      Promise.all([preloadAllPromise, minDisplayPromise]).then(() => {}),
+      maxWaitPromise,
+    ]).then(() => {
+      if (!cancelled) {
+        setCinemaPhase('playing');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (minTimer) clearTimeout(minTimer);
+      if (maxTimer) clearTimeout(maxTimer);
+    };
+  }, [cinemaMode, cinemaPhase, scenario, config, allConfigs, findCharacterConfig]);
+
+  // Cinema mode End Card: show "End" for 2 seconds, then mark window.__STORY_FINISHED__ = true
+  useEffect(() => {
+    if (!cinemaMode || cinemaPhase !== 'end') return;
+    const timer = setTimeout(() => {
+      if (typeof window !== 'undefined') {
+        window.__STORY_FINISHED__ = true;
+      }
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [cinemaMode, cinemaPhase]);
+
+  // Preload asset images to ensure smooth transitions (normal mode start gate)
+  useEffect(() => {
+    if (!isStarted && !cinemaMode) {
       const imagesToLoad: string[] = [];
       activeCharacters.forEach(c => {
          if (c.avatarUrl) imagesToLoad.push(c.avatarUrl);
@@ -594,22 +759,22 @@ export default function AdventureGameView({
         img.src = src;
       });
     }
-  }, [activeCharacters, config.scenes, isStarted]);
+  }, [activeCharacters, config.scenes, isStarted, cinemaMode]);
 
   // Play intro sound on start
   useEffect(() => {
-    // Trigger on first render of the overlay only after started
-    if (isStarted) {
+    // Trigger on first render of the overlay only after main story starts
+    if (isMainStoryActive) {
       audioSynth.playIntro();
     }
     return () => {
       if (typewriterTimer.current) clearInterval(typewriterTimer.current);
     };
-  }, [isStarted]);
+  }, [isMainStoryActive]);
 
   // Trigger typed content update on step and segment changes
   useEffect(() => {
-    if (!isStarted || isEnded) return;
+    if (!isMainStoryActive) return;
 
     if (typewriterTimer.current) {
       clearInterval(typewriterTimer.current);
@@ -734,11 +899,11 @@ export default function AdventureGameView({
     return () => {
       if (typewriterTimer.current) clearInterval(typewriterTimer.current);
     };
-  }, [currentIndex, segmentIndex, currentSegments, isSkip, scenario, isStarted, isEnded, appendToBacklog]);
+  }, [currentIndex, segmentIndex, currentSegments, isSkip, scenario, isMainStoryActive, appendToBacklog]);
 
   // Handle unified auto-advance triggers when autoplay is active
   useEffect(() => {
-    if (!isStarted || isEnded || isSkip || !isAutoplay || isTyping || !currentStep) return;
+    if (!isMainStoryActive || isSkip || !isAutoplay || isTyping || !currentStep) return;
 
     // Instant visual transition steps already auto-advance in 50ms in the main step effect
     const isInstantTransition =
@@ -761,22 +926,29 @@ export default function AdventureGameView({
     const excessChars = Math.max(0, displayedText.length - 25);
     const dialogueWaitTime = Math.min(6500, 1800 + excessChars * 45);
 
+    const isFirstCinemaMessage =
+      cinemaMode &&
+      currentStep.type === 'dialogue' &&
+      currentIndex === firstDialogueIndex &&
+      segmentIndex === 0;
+    const firstMessageBonusMs = isFirstCinemaMessage ? 1000 : 0;
+
     const waitTime =
-      currentStep.type === 'click-wait'
+      (currentStep.type === 'click-wait'
         ? 1200
         : currentStep.type === 'scene-change' || currentStep.type === 'show-item'
           ? 2000
-          : dialogueWaitTime;
+          : dialogueWaitTime) + firstMessageBonusMs;
 
     const t = setTimeout(() => {
       handleNextRef.current();
     }, waitTime);
     return () => clearTimeout(t);
-  }, [isAutoplay, isTyping, currentIndex, segmentIndex, currentSegments, isStarted, isEnded, isSkip, currentStep, scenario.items]);
+  }, [isAutoplay, isTyping, currentIndex, segmentIndex, currentSegments, isMainStoryActive, isSkip, currentStep, scenario.items, cinemaMode, firstDialogueIndex]);
 
   // Advance story
   const handleNext = () => {
-    if (!isStarted) return;
+    if (!isMainStoryActive) return;
 
     const isSpeechType = currentStep && (currentStep.type === 'dialogue' || currentStep.type === 'spotlight' || currentStep.type === 'spotlight-end');
 
@@ -824,7 +996,10 @@ export default function AdventureGameView({
       setIsAutoplay(false);
       setIsSkip(false);
       setIsEnded(true);
-      if (typeof window !== 'undefined') {
+      if (cinemaMode) {
+        // Show 2-second End card first; window.__STORY_FINISHED__ is set after End card finishes
+        setCinemaPhase('end');
+      } else if (typeof window !== 'undefined') {
         window.__STORY_FINISHED__ = true;
       }
     }
@@ -838,10 +1013,13 @@ export default function AdventureGameView({
     setIsTyping(false);
     setBacklog([]);
     setIsAutoplay(Boolean(initialAutoplay));
+    setCinemaPhase(cinemaMode ? 'title' : 'playing');
     if (typeof window !== 'undefined') {
       window.__STORY_FINISHED__ = false;
     }
-    audioSynth.playIntro();
+    if (!cinemaMode) {
+      audioSynth.playIntro();
+    }
   };
 
   const handleNextRef = useRef(handleNext);
@@ -1221,9 +1399,35 @@ export default function AdventureGameView({
       id="adventure-game-overlay"
       onClick={handleNext}
     >
+      {/* Cinema Mode Title Card Overlay */}
+      <AnimatePresence>
+        {cinemaMode && cinemaPhase === 'title' && (
+          <motion.div
+            key="cinema-title-card"
+            initial={{ opacity: 1 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.45, ease: 'easeInOut' }}
+            className="absolute inset-0 z-[110] flex items-center justify-center bg-black px-[8vw] text-center select-none cursor-default"
+            id="cinema-title-card-overlay"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <motion.h1
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.45, ease: 'easeOut' }}
+              className="text-[clamp(1.75rem,5.8vmin,4.25rem)] font-black text-white tracking-[0.12em] leading-snug break-words max-w-[84vw]"
+            >
+              {cinemaTitleText}
+            </motion.h1>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Click-to-Start Title Cover Overlay */}
       <AnimatePresence>
-        {!isStarted && (
+        {!isStarted && !cinemaMode && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -1756,9 +1960,34 @@ export default function AdventureGameView({
           </motion.div>
         )}
       </AnimatePresence>
-      {/* Ending Overlay */}
+      {/* Cinema Mode End Card Overlay */}
       <AnimatePresence>
-        {isEnded && (
+        {cinemaMode && isEnded && cinemaPhase === 'end' && (
+          <motion.div
+            key="cinema-end-card"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.35, ease: 'easeInOut' }}
+            className="absolute inset-0 z-[110] flex items-center justify-center bg-black px-[8vw] text-center select-none cursor-default"
+            id="cinema-end-card-overlay"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <motion.h2
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.4, ease: 'easeOut' }}
+              className="text-[clamp(2.5rem,9vmin,6rem)] font-black text-white tracking-[0.2em] leading-none"
+            >
+              End
+            </motion.h2>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Ending Overlay (Normal mode only) */}
+      <AnimatePresence>
+        {isEnded && !cinemaMode && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
