@@ -66,13 +66,13 @@ const MESSAGE_SIZE_STYLES: Record<
 };
 
 const LANDSCAPE_CINEMA_MESSAGE_STYLE = {
-  footerPadding: 'pt-[1.5vh] pb-[2.8vh] px-[3vw]',
+  footerPadding: 'pt-[1.5vh] pb-[2.6vh] px-[3vw]',
   containerMaxWidth: 'max-w-none',
-  boxClass: 'px-[2.5vw] py-[2.4vh] min-h-[24vh] max-h-[38vh]',
-  badgeClass: '-top-[2.6vh] left-[2.5vw] px-[1.5vw] py-[0.5vh] text-[2.6vh] leading-tight',
-  textClass: 'text-[5vh] leading-[1.45] font-bold tracking-wide mt-[1vh]',
-  waitTextClass: 'text-[3.5vh]',
-  cursorClass: 'w-[0.75vh] h-[4.5vh]',
+  boxClass: 'px-[2.5vw] py-[2.2vh] min-h-[22vh] max-h-[36vh]',
+  badgeClass: '-top-[2.4vh] left-[2.5vw] px-[1.4vw] py-[0.45vh] text-[2.4vh] leading-tight',
+  textClass: 'text-[4.5vh] leading-[1.45] font-bold tracking-wide mt-[0.9vh]',
+  waitTextClass: 'text-[3.2vh]',
+  cursorClass: 'w-[0.7vh] h-[4vh]',
   logTextClass: 'text-base',
 };
 
