@@ -1447,24 +1447,34 @@ export default function AdventureGameView({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.45, ease: 'easeOut' }}
-              style={{ gap: `${cinemaTitleLayout.gapPx}px` }}
+              style={{
+                gap: `${showCinemaAssetName ? cinemaTitleLayout.gapPx * 0.5 : cinemaTitleLayout.gapPx}px`,
+              }}
               className="flex flex-col items-center justify-center max-w-[86vw]"
             >
               {showCinemaAssetName && (
-                <p
-                  style={{
-                    fontSize: `${cinemaTitleLayout.assetFontSize}px`,
-                    letterSpacing: `${cinemaTitleLayout.assetLetterSpacingEm}em`,
-                  }}
-                  className="font-bold text-zinc-300 leading-snug whitespace-nowrap max-w-[86vw]"
-                >
-                  {cinemaAssetName}
-                </p>
+                <>
+                  <p
+                    style={{
+                      fontSize: `${cinemaTitleLayout.assetFontSize}px`,
+                      letterSpacing: `${cinemaTitleLayout.assetLetterSpacingEm}em`,
+                      paddingLeft: `${cinemaTitleLayout.assetLetterSpacingEm}em`,
+                    }}
+                    className="font-bold text-zinc-300 leading-snug whitespace-nowrap max-w-[86vw]"
+                  >
+                    {cinemaAssetName}
+                  </p>
+                  <div
+                    aria-hidden="true"
+                    className="w-[20vw] h-px bg-white/35 shrink-0"
+                  />
+                </>
               )}
               <h1
                 style={{
                   fontSize: `${cinemaTitleLayout.titleFontSize}px`,
                   letterSpacing: `${cinemaTitleLayout.titleLetterSpacingEm}em`,
+                  paddingLeft: `${cinemaTitleLayout.titleLetterSpacingEm}em`,
                 }}
                 className="font-black text-white leading-snug max-w-[86vw]"
               >

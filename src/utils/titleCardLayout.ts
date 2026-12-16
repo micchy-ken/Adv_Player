@@ -13,8 +13,8 @@ export interface TitleCardLayout {
 }
 
 const TITLE_LETTER_SPACING_EM = 0.08;
-const ASSET_LETTER_SPACING_EM = 0.15;
-const ASSET_TO_TITLE_RATIO = 0.45;
+const ASSET_LETTER_SPACING_EM = 0.3;
+const ASSET_TO_TITLE_RATIO = 0.6;
 const GAP_TO_TITLE_RATIO = 0.6;
 const MAX_WIDTH_RATIO = 0.86;
 
@@ -209,7 +209,7 @@ function measureTextLinePx(
   const chars = Array.from(text);
   if (chars.length === 0) return 0;
 
-  const spacingWidth = chars.length > 1 ? (chars.length - 1) * fontSize * letterSpacingEm : 0;
+  const spacingWidth = chars.length * fontSize * letterSpacingEm;
 
   if (typeof document !== 'undefined') {
     if (!measureCanvas) {
