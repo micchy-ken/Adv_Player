@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Play, Pause, RotateCcw, Volume2, VolumeX, X, ChevronRight, CornerDownLeft, Eye, MessageSquare, FastForward, Compass } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
 import { getOptimizedImageUrl } from '../utils/imageOptimizer';
+import { computeTitleCardLayout } from '../utils/titleCardLayout';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 
 type MessageSize = 'small' | 'medium' | 'large';
@@ -230,6 +231,29 @@ export default function AdventureGameView({
     '';
   const cinemaTitleText = (scenario.title && scenario.title.trim()) || cinemaAssetName;
   const showCinemaAssetName = Boolean(cinemaAssetName && cinemaTitleText !== cinemaAssetName);
+  const [fontsReadyTick, setFontsReadyTick] = useState(0);
+
+  useEffect(() => {
+    if (!cinemaMode || typeof document === 'undefined' || !document.fonts?.ready) return;
+    let active = true;
+    document.fonts.ready.then(() => {
+      if (active) setFontsReadyTick((prev) => prev + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cinemaMode]);
+
+  const cinemaTitleLayout = useMemo(
+    () =>
+      computeTitleCardLayout(
+        cinemaTitleText,
+        showCinemaAssetName ? cinemaAssetName : '',
+        windowSize.width,
+        windowSize.height
+      ),
+    [cinemaTitleText, showCinemaAssetName, cinemaAssetName, windowSize.width, windowSize.height, fontsReadyTick]
+  );
 
   // Reset global story completion flag and playback state whenever a new scenario loads
   const prevScenarioRef = useRef(scenario);
@@ -1414,7 +1438,7 @@ export default function AdventureGameView({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.45, ease: 'easeInOut' }}
-            className="absolute inset-0 z-[110] flex items-center justify-center bg-black px-[8vw] text-center select-none cursor-default"
+            className="absolute inset-0 z-[110] flex items-center justify-center bg-black px-[7vw] text-center select-none cursor-default"
             id="cinema-title-card-overlay"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1423,15 +1447,32 @@ export default function AdventureGameView({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.45, ease: 'easeOut' }}
-              className="flex flex-col items-center justify-center gap-[clamp(0.75rem,2.4vmin,1.75rem)] max-w-[84vw]"
+              style={{ gap: `${cinemaTitleLayout.gapPx}px` }}
+              className="flex flex-col items-center justify-center max-w-[86vw]"
             >
               {showCinemaAssetName && (
-                <p className="text-[clamp(1rem,2.8vmin,1.85rem)] font-bold text-zinc-300 tracking-[0.18em] leading-snug break-words">
+                <p
+                  style={{
+                    fontSize: `${cinemaTitleLayout.assetFontSize}px`,
+                    letterSpacing: `${cinemaTitleLayout.assetLetterSpacingEm}em`,
+                  }}
+                  className="font-bold text-zinc-300 leading-snug whitespace-nowrap max-w-[86vw]"
+                >
                   {cinemaAssetName}
                 </p>
               )}
-              <h1 className="text-[clamp(1.75rem,5.8vmin,4.25rem)] font-black text-white tracking-[0.12em] leading-snug break-words">
-                {cinemaTitleText}
+              <h1
+                style={{
+                  fontSize: `${cinemaTitleLayout.titleFontSize}px`,
+                  letterSpacing: `${cinemaTitleLayout.titleLetterSpacingEm}em`,
+                }}
+                className="font-black text-white leading-snug max-w-[86vw]"
+              >
+                {cinemaTitleLayout.lines.map((line, idx) => (
+                  <span key={idx} className="block whitespace-nowrap">
+                    {line}
+                  </span>
+                ))}
               </h1>
             </motion.div>
           </motion.div>
