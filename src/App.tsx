@@ -25,6 +25,9 @@ import { useLocalStorage } from './hooks/useLocalStorage';
 import { BookOpen, Sliders, Play, Compass, Info, Share2, Copy, Check, Link, RotateCcw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 
+// Google Apps Script (GAS) プロキシURL（設定されている場合は外部プロキシを使わず最優先で使用）
+const GAS_PROXY_URL = "https://script.google.com/macros/s/AKfycby4FEgEs6VQemtxYEwHqU8F8ENJJEX3j70OgkvBJBulP_Dk3OcQzDhMScm0mqCL-NA-/exec";
+
 const extractTextFromHtml = (htmlContent: string) => {
   const parser = new DOMParser();
   const doc = parser.parseFromString(htmlContent, 'text/html');
@@ -618,6 +621,61 @@ export default function App() {
       }
       return false;
     };
+
+    // --- PHASE 0: GAS PROXY (Strict priority when GAS_PROXY_URL is configured; no external fallback) ---
+    const gasProxyBase = GAS_PROXY_URL.trim();
+    if (gasProxyBase) {
+      try {
+        const separator = gasProxyBase.includes('?') ? '&' : '?';
+        const gasRequestUrl = `${gasProxyBase}${separator}url=${encodeURIComponent(finalCleanUrl)}`;
+        addLog(`[GASプロキシ] GAS_PROXY_URL が設定されているため、GASプロキシ経由でHTMLを取得します...`);
+        addLog(`リクエスト先: ${gasRequestUrl}`);
+
+        const gasRes = await fetchWithTimeout(gasRequestUrl, { method: 'GET', cache: 'no-store' }, 15000);
+        addLog(`GASプロキシ応答: HTTP ${gasRes.status}`);
+
+        let gasData: { status?: number; contents?: string; error?: string } | null = null;
+        try {
+          gasData = await gasRes.json();
+        } catch (parseErr: any) {
+          addLog(`[GASプロキシ 失敗] レスポンスJSONの解析に失敗しました: ${parseErr?.message || parseErr}`);
+          setUrlFetchError(`GASプロキシからの応答（JSON）を解析できませんでした。（HTTP ${gasRes.status}）`);
+          setIsLoadingUrl(false);
+          return;
+        }
+
+        if (gasData?.error) {
+          addLog(`[GASプロキシ エラー] ${gasData.error}`);
+          setUrlFetchError(`GASプロキシからエラーが返却されました: ${gasData.error}`);
+          setIsLoadingUrl(false);
+          return;
+        }
+
+        if (!gasRes.ok) {
+          addLog(`[GASプロキシ 失敗] HTTPエラー: ${gasRes.status}`);
+          setUrlFetchError(`GASプロキシへのリクエストが失敗しました。（HTTP ${gasRes.status}）`);
+          setIsLoadingUrl(false);
+          return;
+        }
+
+        if (typeof gasData?.contents === 'string' && gasData.contents.trim().length > 0) {
+          if (tryParsingContent(gasData.contents, "GASプロキシ")) return;
+          setUrlFetchError("GASプロキシ経由でページを取得しましたが、【タイトル】などのシナリオ構文が見つかりませんでした。記事のタグ記述をご確認ください。");
+          setIsLoadingUrl(false);
+          return;
+        }
+
+        addLog(`[GASプロキシ 失敗] レスポンスに contents が含まれていないか空でした。`);
+        setUrlFetchError("GASプロキシから有効なHTML（contents）を取得できませんでした。");
+        setIsLoadingUrl(false);
+        return;
+      } catch (gasErr: any) {
+        addLog(`[GASプロキシ 失敗] 通信エラー: ${gasErr?.message || gasErr}`);
+        setUrlFetchError(`GASプロキシへの接続に失敗しました: ${gasErr?.message || gasErr}`);
+        setIsLoadingUrl(false);
+        return;
+      }
+    }
 
     // --- PHASE 1: METHOD 1 (Server-side PC Proxy) ---
     try {

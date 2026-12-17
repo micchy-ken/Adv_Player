@@ -45,3 +45,23 @@ When the user attaches, pastes, or supplies an exported Asset Pack JSON (`pack.j
    - Delete any temporary uploaded `pack.json` file (such as under `public/assets/aistudio/` or the workspace root) once extraction and registration are complete so no unused files remain in the repository.
    - Verify the TypeScript check and production build (`npm run lint` / `npm run build`) pass with zero errors.
 
+## 外部記事（ブログURL）の取得仕様・プロキシ優先ルール
+
+外部のブログ記事やWebページのHTMLを取得してノベル化する機能については、既存の外部プロキシ機能を維持しつつ、利用者が独自の Google Apps Script（GAS）プロキシを設定した場合は**GASプロキシを最優先で使用する**ハイブリッド構成を厳守すること。
+
+### 1. 定数管理・優先順位のルール
+- コード冒頭または設定箇所に、GASプロキシ用の定数（例：`const GAS_PROXY_URL = "";`）を1箇所だけ定義すること。
+- ユーザーから「GASのURLを設定して」「プロキシを〇〇にして」と指示された場合は、該当の定数 `GAS_PROXY_URL` の値をそのURLに書き換えること。
+- **URL取得時の優先順位：**
+  1. **`GAS_PROXY_URL` にURLが設定されている場合（空文字ではない場合）：**
+     既存の外部プロキシは一切使わず、必ず `GAS_PROXY_URL` を経由してHTMLを取得すること（外部プロキシへの勝手なフォールバックは行わない）。
+  2. **`GAS_PROXY_URL` が空文字（`""`）の場合：**
+     これまで通り、既存の外部CORSプロキシ（allorigins 等）を使用してHTMLを取得すること。
+
+### 2. GASプロキシとの通信仕様
+- **リクエスト形式:**
+  `${GAS_PROXY_URL}?url=${encodeURIComponent(targetUrl)}` に対して GET リクエストを送信する。
+- **レスポンス形式:**
+  GASからは `{ "status": 200, "contents": "取得したHTML文字列" }` の形式で JSON が返却されるため、`data.contents` からHTMLを取り出してパースすること。
+  ※エラー時は `{ "error": "エラー内容" }` が返却されるため、`data.error` がある場合は適切なエラーメッセージを表示すること。
+
