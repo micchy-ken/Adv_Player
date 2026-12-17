@@ -123,7 +123,7 @@ const extractTextFromHtml = (htmlContent: string) => {
 };
 
 export default function App() {
-  const [blogs, setBlogs] = useLocalStorage<BlogItem[]>('adventure-blogs', DEFAULT_BLOGS);
+  const [blogs, setBlogs] = useLocalStorage<BlogItem[]>('visunov-blogs-v1', DEFAULT_BLOGS);
   const [storedScenarios, setScenarios] = useLocalStorage<Record<string, ScenarioConfig>>('adventure-scenarios-config', DEFAULT_SCENARIOS);
   const [externalPackUrls, setExternalPackUrls] = useLocalStorage<string[]>('adventure-external-pack-urls', []);
   const [externalPacksData, setExternalPacksData] = useState<Record<string, Record<string, ScenarioConfig>>>({});
@@ -1298,8 +1298,9 @@ export default function App() {
           <div className="bg-emerald-600 p-2 rounded-xl text-white shadow-md shadow-emerald-600/10 shrink-0">
             <Compass className="w-5 h-5" />
           </div>
-          <h1 className="text-sm sm:text-base font-black text-zinc-950 tracking-tight">
-            ADV Player
+          <h1 className="flex items-baseline gap-2 tracking-tight">
+            <span className="text-base sm:text-lg font-black text-zinc-950">VisuNov</span>
+            <span className="text-xs sm:text-sm font-bold text-zinc-400">ビジュノベ</span>
           </h1>
         </div>
 
@@ -1357,10 +1358,6 @@ export default function App() {
             onUpdateBlog={handleUpdateBlog}
             onCreateBlog={handleCreateBlog}
             onPlayScenario={handlePlayScenario}
-            onLoadSample={(sampleId) => {
-              setBlogs(DEFAULT_BLOGS);
-              setSelectedBlogId(sampleId);
-            }}
             scenarios={scenarios}
             shareArticleUrl={integrationBlogUrl}
             onShareArticleUrlChange={setIntegrationBlogUrl}
@@ -1495,7 +1492,7 @@ export default function App() {
                   <span className="text-xs font-bold text-zinc-700">自動リファラー読み込み方式</span>
                 </div>
                 <p className="text-xs text-zinc-600 leading-relaxed">
-                  通常は <code>?auto=1</code> というパラメータをつけるだけで、Adv_Player は「どのブログから飛んできたのか？(Referrer)」を自動で検知し、シナリオを再生します。
+                  通常は <code>?auto=1</code> というパラメータをつけるだけで、ビジュノベ（VisuNov）は「どのブログから飛んできたのか？(Referrer)」を自動で検知し、シナリオを再生します。
                 </p>
 
                 <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4 space-y-2 mt-2">
@@ -1673,7 +1670,7 @@ export default function App() {
       </AnimatePresence>
 
       <footer className="bg-white border-t border-zinc-200 py-6 text-center text-xs text-zinc-400 mt-auto">
-        <p>© 2026 ADV Player. All rights reserved.</p>
+        <p>© 2026 VisuNov（ビジュノベ）. All rights reserved.</p>
       </footer>
     </div>
   );

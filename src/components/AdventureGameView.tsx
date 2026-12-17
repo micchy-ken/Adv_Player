@@ -539,6 +539,20 @@ export default function AdventureGameView({
     );
     if (foundByKeyMatch) return foundByKeyMatch;
 
+    // If a cross-asset prefix was applied (e.g. "（ファンタジー）姫、部下"), fall back to the active scenario config
+    if (targetConfig !== config) {
+      if (config.characters[cleanSpeaker]) {
+        return config.characters[cleanSpeaker];
+      }
+      const baseMatch = Object.values(config.characters).find(
+        c =>
+          c.key.includes(cleanSpeaker) ||
+          cleanSpeaker.includes(c.key) ||
+          (c.displayName && (c.displayName.includes(cleanSpeaker) || cleanSpeaker.includes(c.displayName)))
+      );
+      if (baseMatch) return baseMatch;
+    }
+
     // Fallback to 汎用 (General) characters if available
     const genericConfig = allConfigs?.["汎用"];
     if (genericConfig) {

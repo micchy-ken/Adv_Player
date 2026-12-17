@@ -6,7 +6,7 @@
 import React, { useMemo } from 'react';
 import { BlogItem, ParsedScenario, ScenarioConfig } from '../types';
 import { parseBlogContent } from '../utils/parser';
-import { FileText, Play, Plus, BookOpen, AlertCircle, Layout, HelpCircle, RotateCcw } from 'lucide-react';
+import { FileText, Play, BookOpen, HelpCircle } from 'lucide-react';
 import ShareLinkGenerator from './ShareLinkGenerator';
 
 interface BlogEditorProps {
@@ -16,7 +16,6 @@ interface BlogEditorProps {
   onUpdateBlog: (id: string, updated: Partial<BlogItem>) => void;
   onCreateBlog: () => void;
   onPlayScenario: (scenario: ParsedScenario) => void;
-  onLoadSample: (sampleId: string) => void;
   scenarios: Record<string, ScenarioConfig>;
   shareArticleUrl: string;
   onShareArticleUrlChange: (url: string) => void;
@@ -32,7 +31,6 @@ export default function BlogEditor({
   onUpdateBlog,
   onCreateBlog,
   onPlayScenario,
-  onLoadSample,
   scenarios,
   shareArticleUrl,
   onShareArticleUrlChange,
@@ -85,31 +83,6 @@ export default function BlogEditor({
                   })}
                 </div>
               )}
-              
-              <div className="relative shrink-0 flex items-center">
-                <select
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val) {
-                      onLoadSample(val);
-                      e.target.value = ""; // reset after selection
-                    }
-                  }}
-                  className="appearance-none bg-zinc-100 hover:bg-zinc-200 text-zinc-600 text-xs font-bold py-2 pl-3 pr-8 rounded-lg cursor-pointer transition-colors border-none outline-none ring-0 w-[140px] truncate"
-                  title="サンプル構成を読み込む"
-                >
-                  <option value="">▼ サンプルを読み込む</option>
-                  <option value="sample-1">・オフィス編（上司と部下）</option>
-                  <option value="sample-2">・ファンタジー編（大人数）</option>
-                  <option value="sample-3">・複数同時発話編（カレー）</option>
-                  <option value="sample-4">・スポット機能編（演出）</option>
-                  <option value="sample-5">・新キャラクター紹介</option>
-                  <option value="sample-6">・宇宙人のチキュウジン観察</option>
-                </select>
-                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-zinc-500">
-                  <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
-                </div>
-              </div>
             </div>
 
             {/* Content Textarea */}
@@ -145,10 +118,10 @@ export default function BlogEditor({
         <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-5 text-xs text-zinc-750 space-y-3" id="editor-instructions-panel">
           <div className="flex items-center gap-1.5 font-bold text-zinc-900 border-b border-zinc-250 pb-2">
             <HelpCircle className="w-4 h-4 text-emerald-600" />
-            <span>Adv_Player ゲームタグの書き方・再生方法</span>
+            <span>ビジュノベ（VisuNov）ゲームタグの書き方・再生方法</span>
           </div>
           <p className="leading-relaxed text-[11px] text-zinc-650">
-            ブログのHTML編集や文章中に以下の会話劇タグを記述すると、Adv_Player が自動で読み取って豪華演出で再生します。
+            ブログのHTML編集や文章中に以下の会話劇タグを記述すると、ビジュノベ（VisuNov）が自動で読み取って豪華演出で再生します。
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
             <div className="space-y-2">
