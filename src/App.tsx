@@ -240,6 +240,7 @@ export default function App() {
   const scenarios = React.useMemo(() => {
     const merged: Record<string, ScenarioConfig> = { ...DEFAULT_SCENARIOS };
     for (const [id, savedConfig] of Object.entries(storedScenarios) as [string, ScenarioConfig][]) {
+      if (id === '異世界オーガニックカレー') continue;
       if (merged[id]) {
         merged[id] = {
           ...merged[id],
@@ -1037,7 +1038,8 @@ export default function App() {
     const standardMaps: Record<string, string[]> = {
       "上司と部下": ["boss", "subordinate", "office", "report", "employee", "supervisor", "staff", "manager", "上司", "部下", "業務報告"],
       "ファンタジー遭遇": ["fantasy", "encounter", "ruins", "hero", "demon", "clash", "confrontation", "ファンタジー", "遭遇", "遺跡", "勇者", "魔王"],
-      "幼馴染の図書室": ["childhood", "friend", "library", "school", "afterschool", "after school", "aoi", "sota", "幼馴染", "図書室", "放課後", "葵", "颯太"]
+      "幼馴染の図書室": ["childhood", "friend", "library", "school", "afterschool", "after school", "aoi", "sota", "幼馴染", "図書室", "放課後", "葵", "颯太"],
+      "異世界オーガニックカフェ": ["異世界オーガニックカフェ", "異世界オーガニックカレー"]
     };
 
     for (const [key, keywords] of Object.entries(standardMaps)) {

@@ -212,8 +212,8 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
       "王宮": MedievalPalaceUrl
     }
   },
-  "異世界オーガニックカレー": {
-    id: "異世界オーガニックカレー",
+  "異世界オーガニックカフェ": {
+    id: "異世界オーガニックカフェ",
     themeColor: "emerald",
     characters: {
       "由香里": {

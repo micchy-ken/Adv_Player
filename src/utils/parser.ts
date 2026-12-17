@@ -142,7 +142,7 @@ export function parseBlogContent(content: string): ParsedScenario[] {
           }
 
           const isKnownScenarioStart = [
-            "上司と部下", "ファンタジー", "異世界オーガニックカレー", "幼馴染の図書室", "カムとムニのチキュウジン観察", "汎用"
+            "上司と部下", "ファンタジー", "異世界オーガニックカフェ", "異世界オーガニックカレー", "幼馴染の図書室", "カムとムニのチキュウジン観察", "汎用"
           ].some(id => cleanTag.includes(id) || id.includes(cleanTag));
 
           const isKnownNonScenario = [
