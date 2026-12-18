@@ -4,8 +4,8 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { Copy, Check, Play, Link2, Sparkles, X, FileText } from 'lucide-react';
-import { buildPlaybackLinks } from '../utils/urlCodec';
+import { Copy, Check, Play, Link2, Sparkles, X, FileText, ArrowRight } from 'lucide-react';
+import { buildPlaybackLinks, DEFAULT_NOTE_USERNAME } from '../utils/urlCodec';
 
 interface ShareLinkGeneratorProps {
   articleUrl: string;
@@ -14,9 +14,11 @@ interface ShareLinkGeneratorProps {
   cinemaQuerySuffix: string;
   onTestFetch: (url: string) => void;
   variant?: 'top' | 'integration';
+  noteUsername?: string;
+  onNoteUsernameChange?: (username: string) => void;
 }
 
-type CopyKey = 'rich' | 'standard' | 'note';
+type CopyKey = 'rich' | 'standard' | 'note' | 'publicUrl';
 
 export default function ShareLinkGenerator({
   articleUrl,
@@ -25,12 +27,14 @@ export default function ShareLinkGenerator({
   cinemaQuerySuffix,
   onTestFetch,
   variant = 'top',
+  noteUsername = DEFAULT_NOTE_USERNAME,
+  onNoteUsernameChange,
 }: ShareLinkGeneratorProps) {
   const [copiedKey, setCopiedKey] = useState<CopyKey | null>(null);
 
   const links = useMemo(
-    () => buildPlaybackLinks(articleUrl, appBaseUrl, cinemaQuerySuffix),
-    [articleUrl, appBaseUrl, cinemaQuerySuffix]
+    () => buildPlaybackLinks(articleUrl, appBaseUrl, cinemaQuerySuffix, noteUsername),
+    [articleUrl, appBaseUrl, cinemaQuerySuffix, noteUsername]
   );
 
   const handleCopyLink = async (text: string, key: CopyKey) => {
@@ -75,7 +79,7 @@ export default function ShareLinkGenerator({
                 再生リンク生成
               </h2>
               <p className="text-[11px] text-zinc-500">
-                記事URLを貼り付けると、リッチカード対応の再生リンク（<code className="font-mono text-zinc-700">?u=...</code>）を自動生成します
+                記事URL（noteの下書きURLも可）を貼り付けると、公開用アドレスへ自動変換して再生リンクを生成します
               </p>
             </div>
           </div>
@@ -90,7 +94,7 @@ export default function ShareLinkGenerator({
       {/* Article URL Input Row */}
       <div>
         <label className="block text-[10px] font-black uppercase text-zinc-400 mb-1.5">
-          {variant === 'top' ? 'ブログ・note記事 URL' : '連携させたい実際のブログ・note記事 URL'}
+          {variant === 'top' ? 'ブログ・note記事 URL（下書きURLも自動変換）' : '連携させたい実際のブログ・note記事 URL（下書きURLも自動変換）'}
         </label>
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
@@ -99,7 +103,7 @@ export default function ShareLinkGenerator({
               value={articleUrl}
               onChange={(e) => onArticleUrlChange(e.target.value)}
               className="w-full text-xs pl-3 pr-8 py-2.5 border border-zinc-200 rounded-lg focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 bg-zinc-50 focus:bg-white transition-all"
-              placeholder="https://note.com/ユーザー名/n/記事ID やブログ記事のURLを貼り付け"
+              placeholder="https://note.com/towaz_pfs/n/記事ID や下書きURL（editor.note.com/...）を貼り付け"
               id={variant === 'top' ? 'input-top-article-url' : 'input-integration-article-url'}
             />
             {articleUrl && (
@@ -126,6 +130,62 @@ export default function ShareLinkGenerator({
             <span>テスト読込</span>
           </button>
         </div>
+
+        {/* Auto-conversion Banner for note.com Draft URLs */}
+        {links?.wasConvertedFromNoteDraft && (
+          <div className="mt-2.5 bg-emerald-50/80 border border-emerald-200 rounded-xl p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800">
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                <span>note下書きURLを公開アドレスへ自動変換しました</span>
+              </div>
+              {onNoteUsernameChange && (
+                <label className="flex items-center gap-1.5 text-[10.5px] text-emerald-900 font-semibold">
+                  <span>noteユーザー名:</span>
+                  <input
+                    type="text"
+                    value={noteUsername}
+                    onChange={(e) => onNoteUsernameChange(e.target.value)}
+                    placeholder={DEFAULT_NOTE_USERNAME}
+                    className="w-28 font-mono text-[11px] px-2 py-0.5 rounded border border-emerald-300 bg-white text-zinc-800 focus:outline-none focus:border-emerald-500"
+                    aria-label="noteユーザー名"
+                  />
+                </label>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white/90 border border-emerald-200/80 rounded-lg px-2.5 py-1.5">
+              <span className="font-mono text-[11px] text-emerald-950 break-all select-all">
+                {links.normalizedArticleUrl}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleCopyLink(links.normalizedArticleUrl, 'publicUrl')}
+                className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold transition-all shrink-0 flex items-center justify-center gap-1 cursor-pointer ${
+                  copiedKey === 'publicUrl'
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900'
+                }`}
+              >
+                {copiedKey === 'publicUrl' ? (
+                  <>
+                    <Check className="w-3 h-3" />
+                    <span>コピー済</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" />
+                    <span>公開URLをコピー</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <p className="text-[10.5px] text-emerald-800/80 leading-relaxed">
+              ※公開前の下書き記事は「テスト読込」できませんが、下で生成された再生リンクは記事を公開した瞬間からそのまま再生できます。
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Primary Generated Output: Rich Card Link (?u=Base64) */}

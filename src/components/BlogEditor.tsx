@@ -22,6 +22,8 @@ interface BlogEditorProps {
   appBaseUrl: string;
   cinemaQuerySuffix: string;
   onTestFetchUrl: (url: string) => void;
+  noteUsername?: string;
+  onNoteUsernameChange?: (username: string) => void;
 }
 
 export default function BlogEditor({
@@ -37,6 +39,8 @@ export default function BlogEditor({
   appBaseUrl,
   cinemaQuerySuffix,
   onTestFetchUrl,
+  noteUsername,
+  onNoteUsernameChange,
 }: BlogEditorProps) {
   const currentBlog = useMemo(() => {
     return blogs.find((b) => b.id === selectedBlogId) || blogs[0];
@@ -57,6 +61,8 @@ export default function BlogEditor({
         cinemaQuerySuffix={cinemaQuerySuffix}
         onTestFetch={onTestFetchUrl}
         variant="top"
+        noteUsername={noteUsername}
+        onNoteUsernameChange={onNoteUsernameChange}
       />
 
       {/* Editor & Scenario Play Area */}

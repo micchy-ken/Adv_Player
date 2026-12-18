@@ -12,8 +12,10 @@ import AdventureGameView from './components/AdventureGameView';
 import ShareLinkGenerator from './components/ShareLinkGenerator';
 import { parseBlogContent, extractEntryLinks } from './utils/parser';
 import {
+  DEFAULT_NOTE_USERNAME,
   extractNoteId,
   getShareAppBaseUrl,
+  normalizeArticleUrl,
   resolveStartupTargetUrl,
 } from './utils/urlCodec';
 import {
@@ -294,6 +296,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'editor' | 'scenarios' | 'integration'>('editor');
   const [copiedText, setCopiedText] = useState(false);
   const [integrationBlogUrl, setIntegrationBlogUrl] = useState('');
+  const [noteUsername, setNoteUsername] = useLocalStorage<string>('visunov-note-username', DEFAULT_NOTE_USERNAME);
   const [lastFetchedUrl, setLastFetchedUrl] = useState('');
   const [integrationCinemaMode, setIntegrationCinemaMode] = useState(false);
   
@@ -445,7 +448,8 @@ export default function App() {
   const [detectedLinks, setDetectedLinks] = useState<{ url: string; title: string }[]>([]);
 
   const fetchScenarioFromUrl = async (blogUrlParam: string, isSecondaryAttempt: boolean = false) => {
-    let finalCleanUrl = blogUrlParam.trim();
+    const normalizedNote = normalizeArticleUrl(blogUrlParam, noteUsername);
+    let finalCleanUrl = normalizedNote.url || blogUrlParam.trim();
     setLastFetchedUrl(finalCleanUrl);
     
     // Clean tracking & styling parameters that trigger mobile redirection in ameblo
@@ -470,6 +474,10 @@ export default function App() {
 
     addLog(`=== 外部ブログのシナリオ取得プロセスを開始します ${isSecondaryAttempt ? '(自動追従フェッチ)' : ''} ===`);
     addLog(`入力URL: ${blogUrlParam}`);
+
+    if (normalizedNote.wasConvertedFromNoteDraft) {
+      addLog(`検出: note下書きURLを公開アドレスへ自動変換しました -> ${finalCleanUrl}`);
+    }
 
     if (blogUrlParam.includes('s.ameblo.jp')) {
       addLog(`検出: アメブロモバイル専用ドメイン (s.ameblo.jp)。`);
@@ -1366,6 +1374,8 @@ export default function App() {
             appBaseUrl={currentAppURL}
             cinemaQuerySuffix={cinemaQuerySuffix}
             onTestFetchUrl={fetchScenarioFromUrl}
+            noteUsername={noteUsername}
+            onNoteUsernameChange={setNoteUsername}
           />
         )}
         
@@ -1482,6 +1492,8 @@ export default function App() {
                   cinemaQuerySuffix={cinemaQuerySuffix}
                   onTestFetch={fetchScenarioFromUrl}
                   variant="integration"
+                  noteUsername={noteUsername}
+                  onNoteUsernameChange={setNoteUsername}
                 />
               </div>
 

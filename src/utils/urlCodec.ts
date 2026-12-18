@@ -4,6 +4,7 @@
  */
 
 export const DEFAULT_APP_URL = 'https://towaz-pfs.github.io/Adv_Player/';
+export const DEFAULT_NOTE_USERNAME = 'towaz_pfs';
 
 /**
  * Encode a UTF-8 string (including Japanese/multibyte characters) into URL-safe Base64
@@ -43,11 +44,26 @@ export function decodeUrlSafeBase64(encoded: string): string {
 }
 
 /**
+ * Extract note.com article ID from a draft editor URL:
+ * - https://editor.note.com/notes/{id}/edit/
+ * - https://editor.note.com/notes/{id}
+ */
+export function extractNoteDraftId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(
+    /^https?:\/\/editor\.note\.com\/notes\/(n?[a-zA-Z0-9]+)(?:\/edit\/?|\/)?(?:[?#].*)?$/i
+  );
+  return match ? match[1] : null;
+}
+
+/**
  * Extract note.com article ID from:
  * - https://note.com/{user}/n/{id}
  * - https://note.com/notes/{id}
  * - https://note.com/n/{id}
  * - https://note.com/api/v3/notes/{id}
+ * - https://editor.note.com/notes/{id}/edit/
  */
 export function extractNoteId(input: string): string | null {
   const trimmed = input.trim();
@@ -55,7 +71,62 @@ export function extractNoteId(input: string): string | null {
   const match = trimmed.match(
     /^https?:\/\/(?:www\.)?note\.com\/(?:(?:[^/?#]+\/)?n\/|notes\/|api\/v3\/notes\/)(n?[a-zA-Z0-9]+)/i
   );
-  return match ? match[1] : null;
+  if (match) return match[1];
+  return extractNoteDraftId(trimmed);
+}
+
+export interface NormalizedArticleUrlResult {
+  url: string;
+  wasConvertedFromNoteDraft: boolean;
+  noteId: string | null;
+  usedNoteUsername?: string;
+}
+
+/**
+ * Normalize an article URL.
+ * Converts note.com draft URLs (https://editor.note.com/notes/{id}/edit/)
+ * into public article URLs (https://note.com/{noteUsername}/n/{id}),
+ * and strips any accidental trailing /edit/ on public note.com URLs.
+ */
+export function normalizeArticleUrl(
+  input: string,
+  noteUsername: string = DEFAULT_NOTE_USERNAME
+): NormalizedArticleUrlResult {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    return { url: '', wasConvertedFromNoteDraft: false, noteId: null };
+  }
+
+  const cleanUser =
+    noteUsername.trim().replace(/^@+/, '').replace(/^\/+|\/+$/g, '') || DEFAULT_NOTE_USERNAME;
+
+  const draftId = extractNoteDraftId(trimmed);
+  if (draftId) {
+    return {
+      url: `https://note.com/${cleanUser}/n/${draftId}`,
+      wasConvertedFromNoteDraft: true,
+      noteId: draftId,
+      usedNoteUsername: cleanUser,
+    };
+  }
+
+  const publicEditMatch = trimmed.match(
+    /^(https?:\/\/(?:www\.)?note\.com\/([^/?#]+)\/n\/(n?[a-zA-Z0-9]+))\/edit\/?(?:[?#].*)?$/i
+  );
+  if (publicEditMatch) {
+    return {
+      url: publicEditMatch[1],
+      wasConvertedFromNoteDraft: true,
+      noteId: publicEditMatch[3],
+      usedNoteUsername: publicEditMatch[2],
+    };
+  }
+
+  return {
+    url: trimmed,
+    wasConvertedFromNoteDraft: false,
+    noteId: extractNoteId(trimmed),
+  };
 }
 
 /**
@@ -91,7 +162,7 @@ export interface ResolvedStartupUrl {
 
 /**
  * Resolve startup target article URL from query parameters with strict priority:
- * 1. ?n=記事ID -> https://note.com/n/{記事ID}
+ * 1. ?n=記事ID -> https://note.com/notes/{記事ID}
  * 2. ?u=URLセーフBase64 -> UTF-8 decoded URL
  * 3. ?url=元のURL (and legacy aliases blog_url / utm_source / ref / source)
  */
@@ -193,6 +264,8 @@ export function getShareAppBaseUrl(): string {
 
 export interface GeneratedPlaybackLinks {
   normalizedArticleUrl: string;
+  wasConvertedFromNoteDraft: boolean;
+  usedNoteUsername?: string;
   richCardUrl: string;
   standardUrl: string;
   noteShortUrl: string | null;
@@ -201,24 +274,28 @@ export interface GeneratedPlaybackLinks {
 
 /**
  * Build playback links (?u= Base64 rich card link, ?url= standard link, and ?n= note short link).
+ * Automatically converts note.com draft URLs to public URLs before encoding.
  */
 export function buildPlaybackLinks(
   articleUrl: string,
   appBaseUrl: string,
-  extraQuerySuffix: string = ''
+  extraQuerySuffix: string = '',
+  noteUsername: string = DEFAULT_NOTE_USERNAME
 ): GeneratedPlaybackLinks | null {
-  const trimmed = articleUrl.trim();
-  if (!trimmed) return null;
+  const normalized = normalizeArticleUrl(articleUrl, noteUsername);
+  if (!normalized.url) return null;
 
   const base = appBaseUrl.endsWith('/') ? appBaseUrl : `${appBaseUrl}/`;
-  const encodedBase64 = encodeUrlSafeBase64(trimmed);
+  const encodedBase64 = encodeUrlSafeBase64(normalized.url);
   const richCardUrl = `${base}?u=${encodedBase64}${extraQuerySuffix}`;
-  const standardUrl = `${base}?url=${encodeURIComponent(trimmed)}${extraQuerySuffix}`;
-  const noteId = extractNoteId(trimmed);
+  const standardUrl = `${base}?url=${encodeURIComponent(normalized.url)}${extraQuerySuffix}`;
+  const noteId = normalized.noteId;
   const noteShortUrl = noteId ? `${base}?n=${encodeURIComponent(noteId)}${extraQuerySuffix}` : null;
 
   return {
-    normalizedArticleUrl: trimmed,
+    normalizedArticleUrl: normalized.url,
+    wasConvertedFromNoteDraft: normalized.wasConvertedFromNoteDraft,
+    usedNoteUsername: normalized.usedNoteUsername,
     richCardUrl,
     standardUrl,
     noteShortUrl,
