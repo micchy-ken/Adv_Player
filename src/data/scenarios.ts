@@ -122,6 +122,16 @@ import DoodleHatterSketchUrl from '../assets/images/sloppy_sophie_doodle_1797598
 import AlpineGrandpaCensoredUrl from '../assets/images/alpine_grandpa_censored_1797598342548.jpg';
 import AnimeBuddhistMonkUrl from '../assets/images/anime_buddhist_monk_1797598342951.jpg';
 
+import GoldBokuPortraitUrl from '../assets/images/gold_boku_portrait_1797599295104.jpg';
+import GoldKanojoPortraitUrl from '../assets/images/gold_kanojo_portrait_1797599298305.jpg';
+import GoldHahaPortraitUrl from '../assets/images/gold_haha_portrait_1797599297208.jpg';
+import GoldMorningToiletUrl from '../assets/images/gold_morning_toilet_1797599298450.jpg';
+import GoldGardenBucketsUrl from '../assets/images/gold_garden_buckets_1797599301927.jpg';
+import GoldLuxuryConfinementUrl from '../assets/images/gold_luxury_confinement_1797599299994.jpg';
+import GoldNightHeadlightsUrl from '../assets/images/gold_night_headlights_1797600455332.jpg';
+import GoldNightReunionUrl from '../assets/images/gold_night_reunion_1797600453824.jpg';
+import GoldFlowerGardenUrl from '../assets/images/gold_flower_garden_1797600454214.jpg';
+
 export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
   "汎用": {
     id: "汎用",
@@ -713,6 +723,42 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
     scenes: {
       "標準": AnimeHorizonBgUrl,
       "葬式会場": FuneralHallBgUrl
+    }
+  },
+  "金のうんこ": {
+    id: "金のうんこ",
+    themeColor: "amber",
+    characters: {
+      "僕": {
+        key: "僕",
+        displayName: "僕",
+        avatarUrl: GoldBokuPortraitUrl,
+        color: "#2563eb", // blue-600
+        position: "left"
+      },
+      "彼女": {
+        key: "彼女",
+        displayName: "彼女",
+        avatarUrl: GoldKanojoPortraitUrl,
+        color: "#16a34a", // green-600
+        position: "right"
+      },
+      "母": {
+        key: "母",
+        displayName: "母",
+        avatarUrl: GoldHahaPortraitUrl,
+        color: "#dc2626", // red-600
+        position: "right"
+      }
+    },
+    scenes: {
+      "標準": GoldMorningToiletUrl,
+      "異変の朝": GoldMorningToiletUrl,
+      "庭のバケツ": GoldGardenBucketsUrl,
+      "監禁と豪華な夕食": GoldLuxuryConfinementUrl,
+      "夜の田舎道とヘッドライト": GoldNightHeadlightsUrl,
+      "夜道の再会": GoldNightReunionUrl,
+      "金色の花が咲く庭": GoldFlowerGardenUrl
     }
   }
 };
