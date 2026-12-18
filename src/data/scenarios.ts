@@ -116,6 +116,12 @@ import PressConferenceBgUrl from '../assets/images/press_conference_bg_179723618
 import PresidentWhiteSuitUrl from '../assets/images/president_white_suit_1797236180356.jpg';
 import FemaleReporterGlassesUrl from '../assets/images/female_reporter_glasses_1797236181840.jpg';
 
+import FuneralHallBgUrl from '../assets/images/funeral_hall_bg_1797598341248.jpg';
+import DoodleWizardSketchUrl from '../assets/images/doodle_wizard_sketch_1797598339512.jpg';
+import DoodleHatterSketchUrl from '../assets/images/doodle_hatter_sketch_1797598342556.jpg';
+import AlpineGrandpaCensoredUrl from '../assets/images/alpine_grandpa_censored_1797598342548.jpg';
+import AnimeBuddhistMonkUrl from '../assets/images/anime_buddhist_monk_1797598342951.jpg';
+
 export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
   "汎用": {
     id: "汎用",
@@ -669,6 +675,44 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
     scenes: {
       "標準": PressConferenceBgUrl,
       "会見会場": PressConferenceBgUrl
+    }
+  },
+  "日常ガチャ": {
+    id: "日常ガチャ",
+    themeColor: "slate",
+    characters: {
+      "ハウル": {
+        key: "ハウル",
+        displayName: "ハウル",
+        avatarUrl: DoodleWizardSketchUrl,
+        color: "#0ea5e9", // sky-500
+        position: "left"
+      },
+      "ソフィー": {
+        key: "ソフィー",
+        displayName: "ソフィー",
+        avatarUrl: DoodleHatterSketchUrl,
+        color: "#ec4899", // pink-500
+        position: "right"
+      },
+      "おんじ": {
+        key: "おんじ",
+        displayName: "おんじ",
+        avatarUrl: AlpineGrandpaCensoredUrl,
+        color: "#d97706", // amber-600
+        position: "left"
+      },
+      "おぼうさん": {
+        key: "おぼうさん",
+        displayName: "おぼうさん",
+        avatarUrl: AnimeBuddhistMonkUrl,
+        color: "#78716c", // stone-500
+        position: "right"
+      }
+    },
+    scenes: {
+      "標準": AnimeHorizonBgUrl,
+      "葬式会場": FuneralHallBgUrl
     }
   }
 };

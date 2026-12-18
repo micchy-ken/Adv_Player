@@ -142,12 +142,13 @@ export function parseBlogContent(content: string): ParsedScenario[] {
           }
 
           const isKnownScenarioStart = [
-            "上司と部下", "ファンタジー", "異世界オーガニックカフェ", "異世界オーガニックカレー", "幼馴染の図書室", "カムとムニのチキュウジン観察", "汎用"
+            "上司と部下", "ファンタジー", "異世界オーガニックカフェ", "異世界オーガニックカレー", "幼馴染の図書室", "カムとムニのチキュウジン観察", "汎用", "日常ガチャ"
           ].some(id => cleanTag.includes(id) || id.includes(cleanTag));
 
           const isKnownNonScenario = [
             "由香里", "佐賀里", "ドヴェルグ", "アル", "葵", "颯太", "上司", "部下", "姫", "勇者", "騎士", "魔王",
-            "シーン", "登場人物", "スポット", "スポット終了", "標準", "オフィス", "給湯室", "平原", "王宮", "図書室"
+            "ハウル", "ソフィー", "おんじ", "おぼうさん",
+            "シーン", "登場人物", "スポット", "スポット終了", "標準", "オフィス", "給湯室", "平原", "王宮", "図書室", "葬式会場"
           ].some(word => cleanTag === word || cleanTag.includes(word));
 
           const hasDialogueColon = trimmedLine.includes("：") || trimmedLine.includes(":");
