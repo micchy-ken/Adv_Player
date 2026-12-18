@@ -131,6 +131,8 @@ import GoldLuxuryConfinementUrl from '../assets/images/gold_luxury_confinement_1
 import GoldNightHeadlightsUrl from '../assets/images/gold_night_headlights_1797600455332.jpg';
 import GoldNightReunionUrl from '../assets/images/gold_night_reunion_1797600453824.jpg';
 import GoldFlowerGardenUrl from '../assets/images/gold_flower_garden_1797600454214.jpg';
+import GoldKanojoRoomUrl from '../assets/images/gold_kanojo_room_1797602467868.jpg';
+import GoldDarkCountryRoadUrl from '../assets/images/gold_dark_country_road_1797602471582.jpg';
 
 export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
   "汎用": {
@@ -758,7 +760,9 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
       "監禁と豪華な夕食": GoldLuxuryConfinementUrl,
       "夜の田舎道とヘッドライト": GoldNightHeadlightsUrl,
       "夜道の再会": GoldNightReunionUrl,
-      "金色の花が咲く庭": GoldFlowerGardenUrl
+      "金色の花が咲く庭": GoldFlowerGardenUrl,
+      "彼女の家": GoldKanojoRoomUrl,
+      "夜道（再会前）": GoldDarkCountryRoadUrl
     }
   }
 };
