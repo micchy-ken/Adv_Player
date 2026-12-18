@@ -117,8 +117,8 @@ import PresidentWhiteSuitUrl from '../assets/images/president_white_suit_1797236
 import FemaleReporterGlassesUrl from '../assets/images/female_reporter_glasses_1797236181840.jpg';
 
 import FuneralHallBgUrl from '../assets/images/funeral_hall_bg_1797598341248.jpg';
-import DoodleWizardSketchUrl from '../assets/images/doodle_wizard_sketch_1797598339512.jpg';
-import DoodleHatterSketchUrl from '../assets/images/doodle_hatter_sketch_1797598342556.jpg';
+import DoodleWizardSketchUrl from '../assets/images/sloppy_howl_boy_1797598602943.jpg';
+import DoodleHatterSketchUrl from '../assets/images/sloppy_sophie_doodle_1797598566706.jpg';
 import AlpineGrandpaCensoredUrl from '../assets/images/alpine_grandpa_censored_1797598342548.jpg';
 import AnimeBuddhistMonkUrl from '../assets/images/anime_buddhist_monk_1797598342951.jpg';
 
