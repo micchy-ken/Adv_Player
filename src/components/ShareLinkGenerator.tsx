@@ -4,7 +4,7 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { Copy, Check, Play, Link2, Sparkles, X, FileText, ArrowRight } from 'lucide-react';
+import { Copy, Check, Play, Link2, Sparkles, X, FileText, ArrowRight, Film } from 'lucide-react';
 import { buildPlaybackLinks, DEFAULT_NOTE_USERNAME } from '../utils/urlCodec';
 
 interface ShareLinkGeneratorProps {
@@ -13,6 +13,7 @@ interface ShareLinkGeneratorProps {
   appBaseUrl: string;
   cinemaQuerySuffix: string;
   onTestFetch: (url: string) => void;
+  onTestEndingFetch?: (url: string) => void;
   variant?: 'top' | 'integration';
   noteUsername?: string;
   onNoteUsernameChange?: (username: string) => void;
@@ -26,6 +27,7 @@ export default function ShareLinkGenerator({
   appBaseUrl,
   cinemaQuerySuffix,
   onTestFetch,
+  onTestEndingFetch,
   variant = 'top',
   noteUsername = DEFAULT_NOTE_USERNAME,
   onNoteUsernameChange,
@@ -124,11 +126,25 @@ export default function ShareLinkGenerator({
             onClick={() => {
               if (links) onTestFetch(links.normalizedArticleUrl);
             }}
-            className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+            className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
           >
             <Play className="w-3.5 h-3.5" />
             <span>テスト読込</span>
           </button>
+          {onTestEndingFetch && (
+            <button
+              type="button"
+              disabled={!isValidInput}
+              onClick={() => {
+                if (links) onTestEndingFetch(links.normalizedArticleUrl);
+              }}
+              className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+              title="このURLの記事をエンディングモード（mode=ending）でテスト再生します"
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>EDテスト</span>
+            </button>
+          )}
         </div>
 
         {/* Auto-conversion Banner for note.com Draft URLs */}

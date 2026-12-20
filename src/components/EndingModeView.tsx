@@ -59,16 +59,6 @@ export default function EndingModeView({
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const finishedSignaledRef = useRef(false);
 
-  // Reset global recording completion flag immediately when ending mode mounts or scenario changes
-  useEffect(() => {
-    finishedSignaledRef.current = false;
-    if (typeof window !== 'undefined') {
-      window.__STORY_FINISHED__ = false;
-    }
-    setElapsedSec(0);
-    setIsReady(false);
-  }, [plan]);
-
   // Allow ESC to exit when previewing interactively
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -80,11 +70,17 @@ export default function EndingModeView({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  // Preload all scenario backgrounds & character portraits before starting the exact duration clock
+  // Reset timeline + preload all scenario backgrounds & character portraits before starting clock
   useEffect(() => {
     let cancelled = false;
-    const urls = plan.preloadUrls;
+    finishedSignaledRef.current = false;
+    if (typeof window !== 'undefined') {
+      window.__STORY_FINISHED__ = false;
+    }
+    setElapsedSec(0);
+    setIsReady(false);
 
+    const urls = plan.preloadUrls;
     if (urls.length === 0) {
       setIsReady(true);
       return;
@@ -438,17 +434,23 @@ export default function EndingModeView({
         </div>
       )}
 
-      {/* Subtle close button only when explicitly non-minimal */}
+      {/* Subtle test-preview controls only when explicitly non-minimal (hidden in ?mode=ending recording) */}
       {!minimalUI && (
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute top-4 right-4 z-50 p-2 rounded-full bg-black/50 hover:bg-black/80 border border-white/15 text-white/70 hover:text-white transition-colors cursor-pointer"
-          title="エンディングを終了"
-          aria-label="エンディングを終了"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="absolute top-4 right-4 z-50 flex items-center gap-2 font-sans">
+          <span className="px-3 py-1.5 rounded-full bg-black/60 border border-white/15 text-xs font-mono tabular-nums text-white/80">
+            {elapsedSec.toFixed(1)}s / {plan.totalDurationSec}s
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/85 border border-white/15 text-xs font-bold text-white/85 hover:text-white transition-colors cursor-pointer"
+            title="エンディングを終了 (ESC)"
+            aria-label="エンディングを終了"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>閉じる</span>
+          </button>
+        </div>
       )}
     </div>
   );

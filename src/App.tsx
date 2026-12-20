@@ -309,6 +309,10 @@ export default function App() {
   const [fetchLogs, setFetchLogs] = useState<string[]>([]);
   const [showDebugLogs, setShowDebugLogs] = useState<boolean>(false);
   const [showReferrerEndScreen, setShowReferrerEndScreen] = useState<boolean>(false);
+  const [endingPreviewOverride, setEndingPreviewOverride] = useState<{
+    active: boolean;
+    durationSec: number;
+  } | null>(null);
 
   // Playback command query options (?mode=cinema / ?mode=ending&duration=45 / ?mode=auto / ?kiosk=1 or individual ?minimal=1&no_intro=1&autoplay=1&mute=1&loop=1)
   const [playerOptions, setPlayerOptions] = useState<{
@@ -445,6 +449,7 @@ export default function App() {
 
   const handleClosePlayer = () => {
     setActivePlayScenario(null);
+    setEndingPreviewOverride(null);
     if (isReferrerMode) {
       try {
         window.close();
@@ -929,6 +934,14 @@ export default function App() {
 
       if (blogUrlParam) {
         fetchScenarioFromUrl(blogUrlParam);
+      } else if (!rawContentParam && playerOptions.endingMode) {
+        const defaultContent = DEFAULT_BLOGS[0]?.content;
+        if (defaultContent) {
+          const parsedDefault = parseBlogContent(defaultContent);
+          if (parsedDefault && parsedDefault.length > 0) {
+            startPlayingScenario(parsedDefault[0]);
+          }
+        }
       }
     };
 
@@ -1043,14 +1056,42 @@ export default function App() {
     setSelectedBlogId(newId);
   };
 
-  // Play a specific extracted scenario
+  // Play a specific extracted scenario in standard player mode
   const handlePlayScenario = (parsed: ParsedScenario) => {
+    setEndingPreviewOverride(null);
     startPlayingScenario(parsed);
   };
 
+  // Test-play a specific extracted scenario in Ending Mode (mode=ending)
+  const handlePlayEndingScenario = (parsed: ParsedScenario, durationSec: number) => {
+    setEndingPreviewOverride({ active: true, durationSec });
+    startPlayingScenario(parsed);
+  };
+
+  // Test-fetch an external URL and play it directly in Ending Mode
+  const handleTestEndingFetchUrl = (url: string, durationSec: number = 45) => {
+    setEndingPreviewOverride({ active: true, durationSec });
+    fetchScenarioFromUrl(url);
+  };
+
+  const handleNormalTestFetchUrl = (url: string) => {
+    setEndingPreviewOverride(null);
+    fetchScenarioFromUrl(url);
+  };
+
   // Find configuration for active scenario with fuzzy matching & translation fallback support
-  const activeConfig = (() => {
-    if (!activePlayScenario) return null;
+  const resolvedConfig: ScenarioConfig = React.useMemo(() => {
+    const fallbackConfig: ScenarioConfig = {
+      id: activePlayScenario?.id || "temp",
+      name: "一時的な会話空間",
+      themeColor: "indigo",
+      characters: {},
+      scenes: {
+        "標準": "https://images.unsplash.com/photo-1518005020951-eccb494ad742?auto=format&fit=crop&w=1200&q=80"
+      }
+    };
+
+    if (!activePlayScenario) return fallbackConfig;
     const parsedId = activePlayScenario.id;
     const cleanIdLower = parsedId.toLowerCase().trim();
 
@@ -1080,19 +1121,16 @@ export default function App() {
       }
     }
 
-    return null;
-  })();
+    return fallbackConfig;
+  }, [activePlayScenario, scenarios]);
 
-  // Render a safety default config in case blogger used a scenario keyword they haven't configured yet
-  const resolvedConfig: ScenarioConfig = activeConfig || {
-    id: activePlayScenario?.id || "temp",
-    name: "一時的な会話空間",
-    themeColor: "indigo",
-    characters: {},
-    scenes: {
-      "標準": "https://images.unsplash.com/photo-1518005020951-eccb494ad742?auto=format&fit=crop&w=1200&q=80"
-    }
-  };
+  const isEndingModeActive = Boolean(endingPreviewOverride?.active || playerOptions.endingMode);
+  const activeEndingDurationSec = endingPreviewOverride?.active
+    ? endingPreviewOverride.durationSec
+    : playerOptions.endingDurationSec;
+  const activeEndingMinimalUI = endingPreviewOverride?.active
+    ? false
+    : playerOptions.minimalUI;
 
   // Generate dynamic embeddable script and share links (defaults to https://towaz-pfs.github.io/Adv_Player/)
   const currentAppURL = getShareAppBaseUrl();
@@ -1138,31 +1176,43 @@ export default function App() {
     return (
       <div
         className={`bg-zinc-950 text-white flex flex-col items-center justify-center font-sans selection:bg-emerald-500 selection:text-white relative overflow-hidden ${
-          playerOptions.cinemaMode ? 'w-[100vw] h-[100vh] max-w-none' : 'min-h-screen'
+          playerOptions.cinemaMode || isEndingModeActive ? 'w-[100vw] h-[100vh] max-w-none' : 'min-h-screen'
         }`}
         id="app-root-referrer-mode"
       >
-        {/* Full-Screen Conversation Game View */}
+        {/* Full-Screen Conversation Game View (or independent Anime ED EndingModeView when mode=ending) */}
         <AnimatePresence>
           {activePlayScenario && (
-            <AdventureGameView
-              scenario={activePlayScenario}
-              config={resolvedConfig}
-              allConfigs={scenarios}
-              cinemaMode={playerOptions.cinemaMode}
-              minimalUI={playerOptions.minimalUI}
-              skipIntro={playerOptions.skipIntro}
-              initialAutoplay={playerOptions.initialAutoplay}
-              initialMuted={playerOptions.initialMuted}
-              loop={playerOptions.loop}
-              onClose={handleClosePlayer}
-              onContinue={(nextUrl) => {
-                 setActivePlayScenario(null);
-                 setShowReferrerEndScreen(false);
-                 setIntegrationBlogUrl(nextUrl);
-                 fetchScenarioFromUrl(nextUrl);
-              }}
-            />
+            isEndingModeActive ? (
+              <EndingModeView
+                scenario={activePlayScenario}
+                config={resolvedConfig}
+                allConfigs={scenarios}
+                durationSec={activeEndingDurationSec}
+                minimalUI={activeEndingMinimalUI}
+                loop={playerOptions.loop}
+                onClose={handleClosePlayer}
+              />
+            ) : (
+              <AdventureGameView
+                scenario={activePlayScenario}
+                config={resolvedConfig}
+                allConfigs={scenarios}
+                cinemaMode={playerOptions.cinemaMode}
+                minimalUI={playerOptions.minimalUI}
+                skipIntro={playerOptions.skipIntro}
+                initialAutoplay={playerOptions.initialAutoplay}
+                initialMuted={playerOptions.initialMuted}
+                loop={playerOptions.loop}
+                onClose={handleClosePlayer}
+                onContinue={(nextUrl) => {
+                   setActivePlayScenario(null);
+                   setShowReferrerEndScreen(false);
+                   setIntegrationBlogUrl(nextUrl);
+                   fetchScenarioFromUrl(nextUrl);
+                }}
+              />
+            )
           )}
         </AnimatePresence>
 
@@ -1392,12 +1442,14 @@ export default function App() {
             onUpdateBlog={handleUpdateBlog}
             onCreateBlog={handleCreateBlog}
             onPlayScenario={handlePlayScenario}
+            onPlayEndingScenario={handlePlayEndingScenario}
             scenarios={scenarios}
             shareArticleUrl={integrationBlogUrl}
             onShareArticleUrlChange={setIntegrationBlogUrl}
             appBaseUrl={currentAppURL}
             cinemaQuerySuffix={cinemaQuerySuffix}
-            onTestFetchUrl={fetchScenarioFromUrl}
+            onTestFetchUrl={handleNormalTestFetchUrl}
+            onTestEndingFetchUrl={handleTestEndingFetchUrl}
             noteUsername={noteUsername}
             onNoteUsernameChange={setNoteUsername}
           />
@@ -1514,7 +1566,8 @@ export default function App() {
                   onArticleUrlChange={setIntegrationBlogUrl}
                   appBaseUrl={currentAppURL}
                   cinemaQuerySuffix={cinemaQuerySuffix}
-                  onTestFetch={fetchScenarioFromUrl}
+                  onTestFetch={handleNormalTestFetchUrl}
+                  onTestEndingFetch={(url) => handleTestEndingFetchUrl(url, 45)}
                   variant="integration"
                   noteUsername={noteUsername}
                   onNoteUsernameChange={setNoteUsername}
@@ -1585,13 +1638,13 @@ export default function App() {
       {/* Full-Screen Conversation Game Overlay component (or Anime ED EndingModeView when mode=ending) */}
       <AnimatePresence>
         {activePlayScenario && (
-          playerOptions.endingMode ? (
+          isEndingModeActive ? (
             <EndingModeView
               scenario={activePlayScenario}
               config={resolvedConfig}
               allConfigs={scenarios}
-              durationSec={playerOptions.endingDurationSec}
-              minimalUI={playerOptions.minimalUI}
+              durationSec={activeEndingDurationSec}
+              minimalUI={activeEndingMinimalUI}
               loop={playerOptions.loop}
               onClose={handleClosePlayer}
             />

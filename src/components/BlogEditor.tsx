@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.5
  */
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { BlogItem, ParsedScenario, ScenarioConfig } from '../types';
 import { parseBlogContent } from '../utils/parser';
-import { FileText, Play, BookOpen, HelpCircle } from 'lucide-react';
+import { FileText, Play, BookOpen, HelpCircle, Film } from 'lucide-react';
 import ShareLinkGenerator from './ShareLinkGenerator';
 
 interface BlogEditorProps {
@@ -16,12 +16,14 @@ interface BlogEditorProps {
   onUpdateBlog: (id: string, updated: Partial<BlogItem>) => void;
   onCreateBlog: () => void;
   onPlayScenario: (scenario: ParsedScenario) => void;
+  onPlayEndingScenario?: (scenario: ParsedScenario, durationSec: number) => void;
   scenarios: Record<string, ScenarioConfig>;
   shareArticleUrl: string;
   onShareArticleUrlChange: (url: string) => void;
   appBaseUrl: string;
   cinemaQuerySuffix: string;
   onTestFetchUrl: (url: string) => void;
+  onTestEndingFetchUrl?: (url: string, durationSec: number) => void;
   noteUsername?: string;
   onNoteUsernameChange?: (username: string) => void;
 }
@@ -33,15 +35,19 @@ export default function BlogEditor({
   onUpdateBlog,
   onCreateBlog,
   onPlayScenario,
+  onPlayEndingScenario,
   scenarios,
   shareArticleUrl,
   onShareArticleUrlChange,
   appBaseUrl,
   cinemaQuerySuffix,
   onTestFetchUrl,
+  onTestEndingFetchUrl,
   noteUsername,
   onNoteUsernameChange,
 }: BlogEditorProps) {
+  const [endingTestDuration, setEndingTestDuration] = useState<number>(45);
+
   const currentBlog = useMemo(() => {
     return blogs.find((b) => b.id === selectedBlogId) || blogs[0];
   }, [blogs, selectedBlogId]);
@@ -50,6 +56,10 @@ export default function BlogEditor({
     if (!currentBlog) return [];
     return parseBlogContent(currentBlog.content);
   }, [currentBlog]);
+
+  const safeDuration = Number.isFinite(endingTestDuration) && endingTestDuration >= 10
+    ? Math.min(600, endingTestDuration)
+    : 45;
 
   return (
     <div className="max-w-4xl mx-auto flex flex-col gap-6 p-4 md:p-6" id="blog-editor-root">
@@ -60,6 +70,11 @@ export default function BlogEditor({
         appBaseUrl={appBaseUrl}
         cinemaQuerySuffix={cinemaQuerySuffix}
         onTestFetch={onTestFetchUrl}
+        onTestEndingFetch={
+          onTestEndingFetchUrl
+            ? (url) => onTestEndingFetchUrl(url, safeDuration)
+            : undefined
+        }
         variant="top"
         noteUsername={noteUsername}
         onNoteUsernameChange={onNoteUsernameChange}
@@ -69,22 +84,49 @@ export default function BlogEditor({
       <div className="flex flex-col gap-6 bg-white border border-zinc-200 rounded-2xl p-5 md:p-8 shadow-sm" id="blog-editor-main">
         {currentBlog ? (
           <>
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               {parsedScenarios.length > 0 && (
-                <div className="flex flex-wrap gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   {parsedScenarios.map((scenario) => {
                     const config = scenarios[scenario.id];
                     const matchedName = config ? config.name : `カスタム(${scenario.id})`;
                     return (
-                      <button
-                        key={scenario.id}
-                        onClick={() => onPlayScenario(scenario)}
-                        className="flex items-center gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-xs hover:shadow transition-all cursor-pointer transform hover:-translate-y-0.5"
-                        id={`btn-play-scenario-${scenario.id}`}
-                      >
-                        <Play className="w-4 h-4 fill-current" />
-                        <span>{scenario.title || matchedName} を再生</span>
-                      </button>
+                      <React.Fragment key={scenario.id}>
+                        <button
+                          onClick={() => onPlayScenario(scenario)}
+                          className="flex items-center gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-xs hover:shadow transition-all cursor-pointer transform hover:-translate-y-0.5 whitespace-nowrap"
+                          id={`btn-play-scenario-${scenario.id}`}
+                        >
+                          <Play className="w-4 h-4 fill-current" />
+                          <span>{scenario.title || matchedName} を再生</span>
+                        </button>
+                        {onPlayEndingScenario && (
+                          <div className="flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-xl p-1">
+                            <label className="flex items-center gap-1 pl-2 text-[11px] font-semibold text-zinc-600 whitespace-nowrap">
+                              <input
+                                type="number"
+                                min={10}
+                                max={600}
+                                value={endingTestDuration}
+                                onChange={(e) => setEndingTestDuration(Number(e.target.value))}
+                                className="w-12 text-center font-mono tabular-nums text-xs py-1 px-1 rounded-md border border-zinc-200 bg-white text-zinc-800 focus:outline-none focus:border-indigo-500"
+                                aria-label="エンディング再生秒数"
+                              />
+                              <span>秒</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => onPlayEndingScenario(scenario, safeDuration)}
+                              className="flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-3.5 rounded-lg shadow-xs transition-all cursor-pointer whitespace-nowrap"
+                              id={`btn-test-ending-${scenario.id}`}
+                              title="アニメED風のエンディングモード（mode=ending）をテスト再生します"
+                            >
+                              <Film className="w-3.5 h-3.5" />
+                              <span>EDテスト再生</span>
+                            </button>
+                          </div>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </div>
