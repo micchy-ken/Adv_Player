@@ -9,6 +9,7 @@ import { DEFAULT_BLOGS, DEFAULT_SCENARIOS } from './data/scenarios';
 import BlogEditor from './components/BlogEditor';
 import ScenarioManager from './components/ScenarioManager';
 import AdventureGameView from './components/AdventureGameView';
+import EndingModeView from './components/EndingModeView';
 import ShareLinkGenerator from './components/ShareLinkGenerator';
 import { parseBlogContent, extractEntryLinks } from './utils/parser';
 import {
@@ -309,9 +310,11 @@ export default function App() {
   const [showDebugLogs, setShowDebugLogs] = useState<boolean>(false);
   const [showReferrerEndScreen, setShowReferrerEndScreen] = useState<boolean>(false);
 
-  // Playback command query options (?mode=cinema / ?mode=auto / ?kiosk=1 or individual ?minimal=1&no_intro=1&autoplay=1&mute=1&loop=1)
+  // Playback command query options (?mode=cinema / ?mode=ending&duration=45 / ?mode=auto / ?kiosk=1 or individual ?minimal=1&no_intro=1&autoplay=1&mute=1&loop=1)
   const [playerOptions, setPlayerOptions] = useState<{
     cinemaMode: boolean;
+    endingMode: boolean;
+    endingDurationSec: number;
     minimalUI: boolean;
     skipIntro: boolean;
     initialAutoplay: boolean;
@@ -320,6 +323,8 @@ export default function App() {
   }>(() => {
     const defaultOpts = {
       cinemaMode: false,
+      endingMode: false,
+      endingDurationSec: 45,
       minimalUI: false,
       skipIntro: false,
       initialAutoplay: false,
@@ -341,8 +346,17 @@ export default function App() {
 
     const modeParam = (sp.get('mode') || '').trim().toLowerCase();
     const cinemaMode = modeParam === 'cinema';
+    const endingMode = modeParam === 'ending';
+    const rawDuration = sp.get('duration');
+    const parsedDuration = rawDuration ? Number(rawDuration) : NaN;
+    const endingDurationSec =
+      Number.isFinite(parsedDuration) && parsedDuration > 0
+        ? Math.max(10, Math.min(600, parsedDuration))
+        : 45;
+
     const isPresetAutoMinimal =
       cinemaMode ||
+      endingMode ||
       modeParam === 'auto' ||
       modeParam === 'minimal' ||
       modeParam === 'kiosk' ||
@@ -367,6 +381,8 @@ export default function App() {
 
     return {
       cinemaMode,
+      endingMode,
+      endingDurationSec,
       minimalUI,
       skipIntro,
       initialAutoplay,
@@ -922,7 +938,7 @@ export default function App() {
     const handlePostMessage = async (event: MessageEvent) => {
       // Validate incoming data schema
       if (event.data && typeof event.data === 'object') {
-        const { action, content, blogText, payload, mode, minimal, minimalUI, skipIntro, noIntro, autoplay, mute, loop, pack, packs } = event.data;
+        const { action, content, blogText, payload, mode, duration, minimal, minimalUI, skipIntro, noIntro, autoplay, mute, loop, pack, packs } = event.data;
         const targetContent = content || blogText || payload;
 
         const messagePackUrls: string[] = [];
@@ -941,10 +957,13 @@ export default function App() {
 
         if ((action === 'play-scenario' || action === 'load-blog') && typeof targetContent === 'string') {
           const isCinema = mode === 'cinema';
-          const isPreset = isCinema || mode === 'auto' || mode === 'minimal' || mode === 'kiosk';
+          const isEnding = mode === 'ending';
+          const isPreset = isCinema || isEnding || mode === 'auto' || mode === 'minimal' || mode === 'kiosk';
+          const parsedMsgDuration = duration !== undefined ? Number(duration) : NaN;
           if (
             isPreset ||
             mode !== undefined ||
+            duration !== undefined ||
             minimal !== undefined ||
             minimalUI !== undefined ||
             skipIntro !== undefined ||
@@ -955,6 +974,11 @@ export default function App() {
           ) {
             setPlayerOptions((prev) => ({
               cinemaMode: mode !== undefined ? isCinema : prev.cinemaMode,
+              endingMode: mode !== undefined ? isEnding : prev.endingMode,
+              endingDurationSec:
+                Number.isFinite(parsedMsgDuration) && parsedMsgDuration > 0
+                  ? Math.max(10, Math.min(600, parsedMsgDuration))
+                  : prev.endingDurationSec,
               minimalUI: minimalUI ?? minimal ?? (isPreset ? true : prev.minimalUI),
               skipIntro: skipIntro ?? noIntro ?? (isPreset ? true : prev.skipIntro),
               initialAutoplay: autoplay ?? (isPreset ? true : prev.initialAutoplay),
@@ -1558,26 +1582,38 @@ export default function App() {
         )}
       </div>
 
-      {/* Full-Screen Conversation Game Overlay component */}
+      {/* Full-Screen Conversation Game Overlay component (or Anime ED EndingModeView when mode=ending) */}
       <AnimatePresence>
         {activePlayScenario && (
-          <AdventureGameView
-            scenario={activePlayScenario}
-            config={resolvedConfig}
-            allConfigs={scenarios}
-            cinemaMode={playerOptions.cinemaMode}
-            minimalUI={playerOptions.minimalUI}
-            skipIntro={playerOptions.skipIntro}
-            initialAutoplay={playerOptions.initialAutoplay}
-            initialMuted={playerOptions.initialMuted}
-            loop={playerOptions.loop}
-            onClose={handleClosePlayer}
-            onContinue={(nextUrl) => {
-               setActivePlayScenario(null);
-               setIntegrationBlogUrl(nextUrl);
-               fetchScenarioFromUrl(nextUrl);
-            }}
-          />
+          playerOptions.endingMode ? (
+            <EndingModeView
+              scenario={activePlayScenario}
+              config={resolvedConfig}
+              allConfigs={scenarios}
+              durationSec={playerOptions.endingDurationSec}
+              minimalUI={playerOptions.minimalUI}
+              loop={playerOptions.loop}
+              onClose={handleClosePlayer}
+            />
+          ) : (
+            <AdventureGameView
+              scenario={activePlayScenario}
+              config={resolvedConfig}
+              allConfigs={scenarios}
+              cinemaMode={playerOptions.cinemaMode}
+              minimalUI={playerOptions.minimalUI}
+              skipIntro={playerOptions.skipIntro}
+              initialAutoplay={playerOptions.initialAutoplay}
+              initialMuted={playerOptions.initialMuted}
+              loop={playerOptions.loop}
+              onClose={handleClosePlayer}
+              onContinue={(nextUrl) => {
+                 setActivePlayScenario(null);
+                 setIntegrationBlogUrl(nextUrl);
+                 fetchScenarioFromUrl(nextUrl);
+              }}
+            />
+          )
         )}
       </AnimatePresence>
 
