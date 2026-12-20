@@ -36,7 +36,7 @@ const MESSAGE_SIZE_STYLES: Record<
   small: {
     footerPadding: 'pt-3 pb-3 sm:pt-5 sm:pb-6 px-3 sm:px-6 md:px-8',
     containerMaxWidth: 'max-w-4xl',
-    boxClass: 'p-4 sm:p-5 md:p-6 min-h-[105px] sm:min-h-[135px] max-h-[34dvh] sm:max-h-[36dvh]',
+    boxClass: 'p-4 sm:p-5 md:p-6 h-[132px] sm:h-[156px] md:h-[176px] max-h-[34dvh] sm:max-h-[36dvh] shrink-0',
     badgeClass: '-top-3 left-4 sm:left-6 px-3 sm:px-4 py-0.5 sm:py-1 text-[10px] sm:text-xs',
     textClass: 'text-xs sm:text-sm md:text-base leading-relaxed font-semibold sm:font-bold tracking-wide mt-1.5 sm:mt-2',
     waitTextClass: 'text-[11px] sm:text-sm',
@@ -46,7 +46,7 @@ const MESSAGE_SIZE_STYLES: Record<
   medium: {
     footerPadding: 'pt-2 pb-2.5 sm:pt-4 sm:pb-5 px-2.5 sm:px-6 md:px-8',
     containerMaxWidth: 'max-w-5xl',
-    boxClass: 'p-4 sm:p-6 md:p-7 min-h-[130px] sm:min-h-[170px] md:min-h-[190px] max-h-[42dvh] sm:max-h-[44dvh]',
+    boxClass: 'p-4 sm:p-6 md:p-7 h-[168px] sm:h-[208px] md:h-[232px] max-h-[42dvh] sm:max-h-[44dvh] shrink-0',
     badgeClass: '-top-3.5 sm:-top-4 left-4 sm:left-6 px-3.5 sm:px-5 py-0.5 sm:py-1 text-[13px] sm:text-base',
     textClass: 'text-[17px] sm:text-[22px] md:text-2xl leading-relaxed font-semibold sm:font-bold tracking-wide mt-2 sm:mt-2.5',
     waitTextClass: 'text-sm sm:text-[19px]',
@@ -56,7 +56,7 @@ const MESSAGE_SIZE_STYLES: Record<
   large: {
     footerPadding: 'pt-1.5 pb-2 sm:pt-3 sm:pb-4 px-2 sm:px-5 md:px-8',
     containerMaxWidth: 'max-w-6xl',
-    boxClass: 'p-4 sm:p-7 md:p-8 min-h-[160px] sm:min-h-[210px] md:min-h-[240px] max-h-[48dvh] sm:max-h-[50dvh]',
+    boxClass: 'p-4 sm:p-7 md:p-8 h-[200px] sm:h-[248px] md:h-[276px] max-h-[48dvh] sm:max-h-[50dvh] shrink-0',
     badgeClass: '-top-3.5 sm:-top-4 left-4 sm:left-7 px-4 sm:px-5 py-1 sm:py-1.5 text-xs sm:text-base',
     textClass: 'text-base sm:text-xl md:text-2xl leading-relaxed font-bold tracking-wide mt-2 sm:mt-3',
     waitTextClass: 'text-sm sm:text-lg',
@@ -377,6 +377,36 @@ export default function AdventureGameView({
 
   // Segment pagination state
   const [segmentIndex, setSegmentIndex] = useState(0);
+
+  // Inner message scroll container refs & handlers (window stays fixed; only inner text scrolls)
+  const messageScrollRef = useRef<HTMLDivElement | null>(null);
+  const userScrolledUpRef = useRef(false);
+  const touchStartYRef = useRef<number | null>(null);
+  const didDragScrollRef = useRef(false);
+
+  const handleMessageScroll = useCallback(() => {
+    const el = messageScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.clientHeight - el.scrollTop;
+    userScrolledUpRef.current = distanceFromBottom > 12;
+  }, []);
+
+  // Reset inner text scroll to top whenever advancing to a new message or segment
+  useEffect(() => {
+    userScrolledUpRef.current = false;
+    if (messageScrollRef.current) {
+      messageScrollRef.current.scrollTop = 0;
+    }
+  }, [currentIndex, segmentIndex, scenario]);
+
+  // Keep latest typed line visible inside the fixed-height message window while typing
+  useEffect(() => {
+    const el = messageScrollRef.current;
+    if (!el || !isTyping || userScrolledUpRef.current) return;
+    if (el.scrollHeight > el.clientHeight) {
+      el.scrollTop = el.scrollHeight - el.clientHeight;
+    }
+  }, [typedText, isTyping]);
 
   // Resize listener + ResizeObserver on stage area so character face windows adapt
   // whenever viewport size, message box size (小/中/大), or wrapped text height changes
@@ -1437,7 +1467,7 @@ export default function AdventureGameView({
 
   return (
     <div
-      className={`fixed inset-0 z-50 overflow-hidden flex flex-col justify-between bg-zinc-950 font-sans text-zinc-100 ${
+      className={`fixed inset-0 z-50 overflow-hidden overscroll-none flex flex-col justify-between bg-zinc-950 font-sans text-zinc-100 ${
         cinemaMode ? 'w-[100vw] h-[100vh] max-w-none' : 'h-[100dvh]'
       }`}
       id="adventure-game-overlay"
@@ -1623,7 +1653,7 @@ export default function AdventureGameView({
         </AnimatePresence>
       </div>
 
-      <div className="relative z-10 flex flex-col flex-1 w-full h-full overflow-hidden">
+      <div className="relative z-10 flex flex-col flex-1 min-h-0 w-full h-full overflow-hidden">
         {/* Top Header Grid (Hidden completely in cinemaMode; Minimal Floating Bar vs Full Header otherwise) */}
         {cinemaMode ? null : minimalUI ? (
           <div
@@ -1934,8 +1964,36 @@ export default function AdventureGameView({
 
           {/* Main Text Content */}
           <div 
+            ref={messageScrollRef}
             style={{ overflowWrap: 'anywhere' }}
-            className={`flex-1 overflow-y-auto pr-5 sm:pr-10 whitespace-pre-wrap transition-all duration-300 ${msgStyle.textClass}`}
+            onScroll={handleMessageScroll}
+            onTouchStart={(e) => {
+              touchStartYRef.current = e.touches[0]?.clientY ?? null;
+              didDragScrollRef.current = false;
+            }}
+            onTouchMove={(e) => {
+              if (touchStartYRef.current !== null) {
+                const currentY = e.touches[0]?.clientY ?? touchStartYRef.current;
+                if (Math.abs(currentY - touchStartYRef.current) > 8) {
+                  didDragScrollRef.current = true;
+                }
+              }
+            }}
+            onClick={(e) => {
+              const el = messageScrollRef.current;
+              if (el) {
+                const rect = el.getBoundingClientRect();
+                if (e.clientX > rect.left + el.clientWidth) {
+                  e.stopPropagation();
+                  return;
+                }
+              }
+              if (didDragScrollRef.current) {
+                didDragScrollRef.current = false;
+                e.stopPropagation();
+              }
+            }}
+            className={`flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y pr-5 sm:pr-10 pb-4 sm:pb-5 whitespace-pre-wrap [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-white/25 [&::-webkit-scrollbar-thumb]:rounded-full ${msgStyle.textClass}`}
           >
             {currentStep ? (
               currentStep.type === 'click-wait' ? (
