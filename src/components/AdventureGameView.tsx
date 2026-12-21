@@ -1800,9 +1800,6 @@ export default function AdventureGameView({
                           className="max-h-[38dvh] sm:max-h-[44dvh] max-w-[80vw] object-contain rounded-2xl border-2 border-white/20"
                         />
                       </div>
-                      <div className="mt-4 bg-black/80 px-6 py-2 rounded-full border border-white/20 text-white/90 font-bold tracking-widest text-sm sm:text-base">
-                        {itemConfig.name}
-                      </div>
                     </motion.div>
                   );
                 }

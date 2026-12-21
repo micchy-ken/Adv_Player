@@ -453,44 +453,51 @@ export default function MvModeView({
       bgTransProgress < 0.995
   );
 
-  // Dynamic subtle background drift within each cut
+  // Dynamic subtle background drift within each cut (Intro uses a dedicated smooth panoramic horizontal scroll)
+  const isIntroCut = activeCut?.phase === 'intro';
   const bgMotionScale = activeCut
-    ? isShortCalmMv
-      ? activeCut.zoomDir === 1
-        ? lerp(1.03, 1.09, cutProgress)
-        : lerp(1.09, 1.03, cutProgress)
-      : activeCut.isFinaleCut
-        ? lerp(1.08, 1.18, cutProgress)
-        : isCalmPhase
-          ? activeCut.zoomDir === 1
-            ? lerp(1.04, 1.1, cutProgress)
-            : lerp(1.1, 1.04, cutProgress)
-          : activeCut.zoomDir === 1
-            ? lerp(1.06, 1.13, cutProgress)
-            : lerp(1.13, 1.06, cutProgress)
+    ? isIntroCut
+      ? 1.16
+      : isShortCalmMv
+        ? activeCut.zoomDir === 1
+          ? lerp(1.03, 1.09, cutProgress)
+          : lerp(1.09, 1.03, cutProgress)
+        : activeCut.isFinaleCut
+          ? lerp(1.08, 1.18, cutProgress)
+          : isCalmPhase
+            ? activeCut.zoomDir === 1
+              ? lerp(1.04, 1.1, cutProgress)
+              : lerp(1.1, 1.04, cutProgress)
+            : activeCut.zoomDir === 1
+              ? lerp(1.06, 1.13, cutProgress)
+              : lerp(1.13, 1.06, cutProgress)
     : 1.08;
   const bgMotionX = activeCut
-    ? lerp(-activeCut.panDirX * 0.4, activeCut.panDirX * 0.4, cutProgress)
+    ? isIntroCut
+      ? lerp(5.5, -5.5, cutProgress)
+      : lerp(-activeCut.panDirX * 0.4, activeCut.panDirX * 0.4, cutProgress)
     : 0;
   const bgMotionY = activeCut
-    ? lerp(-activeCut.panDirY * 0.4, activeCut.panDirY * 0.4, cutProgress)
+    ? isIntroCut
+      ? 0
+      : lerp(-activeCut.panDirY * 0.4, activeCut.panDirY * 0.4, cutProgress)
     : 0;
 
   // Subtle beat-synced background brightness modulation for Short MV (keeps musical groove without busy cuts)
   const shortBeatBrightnessBoost = isShortCalmMv ? softBeatPulse * 0.06 : 0;
   const shortBeatGlowOpacity = isShortCalmMv ? 0.025 + softBeatPulse * 0.095 : 0;
 
-  // Full-Version Intro Title overlay (smooth continuous fade across intro cuts)
+  // Full-Version Intro Title overlay (snappy, clean fade-in/out calibrated for <=6s intro)
   const renderIntroTitle = (cut: MvBeatCut) => {
     if (!cut.introTitle) return null;
 
-    const fadeIn = easeInOutCubic(t / 1.1);
+    const fadeIn = easeInOutCubic(t / 0.75);
     const fadeOut =
-      introPhaseEndSec > 1.2 ? easeInOutCubic((introPhaseEndSec - t) / 0.65) : 1;
+      introPhaseEndSec > 1.2 ? easeInOutCubic((introPhaseEndSec - t) / 0.55) : 1;
     const titleOpacity = clamp01(fadeIn * fadeOut);
     if (titleOpacity <= 0.005) return null;
 
-    const riseY = lerp(14, 0, fadeIn);
+    const riseY = lerp(12, 0, fadeIn);
 
     return (
       <div
@@ -1228,13 +1235,13 @@ export default function MvModeView({
             <div className="absolute inset-x-0 bottom-0 h-[5vh] bg-black/90 pointer-events-none" />
           </div>
 
-          {/* LAYER 1.5 (AMBIENT DENSITY): Elevated poetic cool-down during Interlude, calm breath in bg-only */}
+          {/* LAYER 1.5 (AMBIENT DENSITY): Hidden during Intro; poetic cool-down during Interlude & bg-only */}
           <div
             className="absolute inset-0 z-20 overflow-hidden pointer-events-none"
             style={{
               opacity:
                 activeCut.phase === 'intro'
-                  ? 0.2
+                  ? 0
                   : activeCut.composition === 'bg-only'
                     ? 0.85
                     : activeCut.composition === 'char-only'
