@@ -534,6 +534,14 @@ export type MvCharPreset =
   | 'closeup-right'
   | 'closeup-center';
 
+/**
+ * MV cut composition patterns for dynamic visual pacing ("間 / 余白"):
+ * - 'char-lyric' (Pattern A, ~55%): Character + Kinetic Lyric cut-in
+ * - 'bg-lyric'   (Pattern B, ~23%): Scenery/Background + Large Hero Lyric only
+ * - 'char-only'  (Pattern C, ~19%): Character + Background only (visual breather)
+ */
+export type MvCutComposition = 'char-lyric' | 'bg-lyric' | 'char-only';
+
 export interface MvBeatCut {
   id: string;
   index: number;
@@ -543,6 +551,7 @@ export interface MvBeatCut {
   endSec: number;
   beatCount: 1 | 2 | 4;
   isFinaleCut: boolean;
+  composition: MvCutComposition;
   bgUrl: string;
   prevBgUrl: string | null;
   bgTransition: MvBgTransition;
@@ -899,8 +908,66 @@ export function buildMvPlan(
   const totalMainBeats = cutBeatsList.reduce((acc, b) => acc + b, 0);
   mainDurationSec = totalMainBeats * beatSec;
 
-  // 4. Uniformly sample dialogues across the ENTIRE scenario + lock finale line on the last cut
-  const sampledDialogues = sampleDialoguesForMv(dialogueSource, cutBeatsList.length);
+  // 4. Assign balanced MV cut composition patterns (A: ~55% char+lyric, B: ~23% bg+lyric, C: ~19% char-only)
+  //    Guarantee finale cut is ALWAYS Pattern A (or Pattern B if no character sprites exist)
+  const hasChars = characterSprites.length > 0;
+  const compositions: MvCutComposition[] = [];
+  let charLyricStreak = 0;
+
+  for (let idx = 0; idx < cutBeatsList.length; idx++) {
+    const isFirst = idx === 0;
+    const isLast = idx === cutBeatsList.length - 1;
+    let comp: MvCutComposition;
+
+    if (!hasChars) {
+      comp = 'bg-lyric';
+    } else if (isLast) {
+      // Finale cut MUST be Pattern A (or B), never Pattern C
+      comp = 'char-lyric';
+    } else if (isFirst) {
+      comp = rng() < 0.72 ? 'char-lyric' : 'bg-lyric';
+    } else {
+      const prev = compositions[idx - 1];
+      if (prev === 'char-only') {
+        // Never chain two lyric-less breathers back-to-back
+        comp = rng() < 0.7 ? 'char-lyric' : 'bg-lyric';
+      } else if (prev === 'bg-lyric') {
+        // Never chain two character-less cuts back-to-back
+        comp = rng() < 0.74 ? 'char-lyric' : 'char-only';
+      } else if (charLyricStreak >= 3) {
+        // Force visual breathing room after 3 consecutive Pattern A cuts
+        comp = rng() < 0.56 ? 'bg-lyric' : 'char-only';
+      } else {
+        const roll = rng();
+        if (roll < 0.56) {
+          comp = 'char-lyric';
+        } else if (roll < 0.8) {
+          comp = 'bg-lyric';
+        } else {
+          comp = 'char-only';
+        }
+      }
+    }
+
+    if (comp === 'char-lyric') {
+      charLyricStreak++;
+    } else {
+      charLyricStreak = 0;
+    }
+    compositions.push(comp);
+  }
+
+  // 5. Uniformly sample dialogues across ONLY lyric-bearing cuts (Pattern A & B)
+  //    so zero lines are skipped and the final cut always receives the memorable finale line
+  const lyricCutIndices: number[] = [];
+  compositions.forEach((c, idx) => {
+    if (c !== 'char-only') lyricCutIndices.push(idx);
+  });
+  const sampledLyricDialogues = sampleDialoguesForMv(dialogueSource, lyricCutIndices.length);
+  const dialogueByCutIndex = new Map<number, MvDialogueEntry | null>();
+  lyricCutIndices.forEach((cutIdx, slotIdx) => {
+    dialogueByCutIndex.set(cutIdx, sampledLyricDialogues[slotIdx] || null);
+  });
 
   const transitions: MvBgTransition[] = [
     'hard-cut',
@@ -929,13 +996,27 @@ export function buildMvPlan(
 
   cutBeatsList.forEach((beatCount, idx) => {
     const isFinaleCut = idx === cutBeatsList.length - 1;
+    const composition = compositions[idx];
+    const showChar = composition !== 'bg-lyric';
+    const showLyric = composition !== 'char-only';
+
     const startBeat = cursorBeat;
     const endBeat = cursorBeat + beatCount;
     const startSec = startBeat * beatSec;
     const endSec = endBeat * beatSec;
     cursorBeat = endBeat;
 
-    const dlgItem = sampledDialogues[idx] || null;
+    // For Pattern C ('char-only'), reference nearest chronological dialogue strictly for matching scene & speaker
+    const fallbackChronoDlg =
+      dialogueSource.length > 0
+        ? dialogueSource[
+            Math.min(
+              dialogueSource.length - 1,
+              Math.round((idx / Math.max(1, cutBeatsList.length - 1)) * (dialogueSource.length - 1))
+            )
+          ]
+        : null;
+    const dlgItem = showLyric ? dialogueByCutIndex.get(idx) || null : fallbackChronoDlg;
 
     // Choose background: prefer the dialogue's chronological scene, rotating if consecutive scenes are identical and >= 2 scenes exist
     let bgUrl = dlgItem?.sceneUrl || (usedBgUrls.length > 0 ? usedBgUrls[idx % usedBgUrls.length] : '');
@@ -944,57 +1025,77 @@ export function buildMvPlan(
       bgUrl = usedBgUrls[(currentBgIdx + 1 + (idx % (usedBgUrls.length - 1))) % usedBgUrls.length];
     }
 
-    // Choose character: prefer matching dialogue speaker if they have a portrait, else cycle
+    // Choose character only when Pattern A ('char-lyric') or Pattern C ('char-only')
     let selectedChar: CharacterConfig | null = null;
-    if (dlgItem) {
-      const resolved = resolveCharacterConfig(dlgItem.speaker, config, allConfigs).charConfig;
-      if (resolved?.avatarUrl) {
-        selectedChar = resolved;
+    let charPreset: MvCharPreset = 'center';
+    let enterFrom: 'left' | 'right' | 'bottom' | 'zoom' = 'zoom';
+    let closeupScale = 1.0;
+
+    if (showChar) {
+      if (dlgItem) {
+        const resolved = resolveCharacterConfig(dlgItem.speaker, config, allConfigs).charConfig;
+        if (resolved?.avatarUrl) {
+          selectedChar = resolved;
+        }
+      }
+      if (!selectedChar && characterSprites.length > 0) {
+        const nextCharIdx = (prevCharIdx + 1) % characterSprites.length;
+        selectedChar = characterSprites[nextCharIdx];
+        prevCharIdx = nextCharIdx;
+      }
+
+      if (isFinaleCut) {
+        charPreset = 'closeup-center';
+      } else if (composition === 'char-only') {
+        // Breather cuts shine with dramatic center or close-up character silhouettes
+        const breatherPresets: MvCharPreset[] = [
+          'center',
+          'closeup-center',
+          'closeup-left',
+          'closeup-right',
+        ];
+        const candidates = breatherPresets.filter((p) => p !== prevCharPreset);
+        charPreset = candidates[Math.floor(rng() * candidates.length)];
+      } else {
+        const candidates = charPresets.filter((p) => p !== prevCharPreset);
+        charPreset = candidates[Math.floor(rng() * candidates.length)];
+      }
+      prevCharPreset = charPreset;
+
+      const isCloseup = charPreset.startsWith('closeup-');
+      closeupScale = isFinaleCut
+        ? 1.52
+        : isCloseup
+          ? Number((1.38 + rng() * 0.16).toFixed(2))
+          : 1.0;
+
+      if (isCloseup) {
+        enterFrom =
+          rng() < 0.65 || isFinaleCut
+            ? 'zoom'
+            : charPreset === 'closeup-left'
+              ? 'left'
+              : charPreset === 'closeup-right'
+                ? 'right'
+                : 'bottom';
+      } else if (charPreset === 'left') {
+        enterFrom = rng() < 0.65 ? 'left' : 'bottom';
+      } else if (charPreset === 'right') {
+        enterFrom = rng() < 0.65 ? 'right' : 'bottom';
+      } else {
+        enterFrom = rng() < 0.55 ? 'bottom' : 'zoom';
       }
     }
-    if (!selectedChar && characterSprites.length > 0) {
-      const nextCharIdx = (prevCharIdx + 1) % characterSprites.length;
-      selectedChar = characterSprites[nextCharIdx];
-      prevCharIdx = nextCharIdx;
-    }
 
-    // Choose varied character framing preset (left / right / center / face close-ups) without back-to-back repeats
-    let charPreset: MvCharPreset;
-    if (isFinaleCut) {
-      // Dramatic face close-up centered for the closing signature cut
-      charPreset = 'closeup-center';
-    } else {
-      const candidates = charPresets.filter((p) => p !== prevCharPreset);
-      charPreset = candidates[Math.floor(rng() * candidates.length)];
-    }
-    prevCharPreset = charPreset;
-
-    const isCloseup = charPreset.startsWith('closeup-');
-    const closeupScale = isFinaleCut
-      ? 1.52
-      : isCloseup
-        ? Number((1.38 + rng() * 0.16).toFixed(2))
-        : 1.0;
-
-    let enterFrom: 'left' | 'right' | 'bottom' | 'zoom';
-    if (isCloseup) {
-      enterFrom = rng() < 0.65 || isFinaleCut ? 'zoom' : charPreset === 'closeup-left' ? 'left' : charPreset === 'closeup-right' ? 'right' : 'bottom';
-    } else if (charPreset === 'left') {
-      enterFrom = rng() < 0.65 ? 'left' : 'bottom';
-    } else if (charPreset === 'right') {
-      enterFrom = rng() < 0.65 ? 'right' : 'bottom';
-    } else {
-      enterFrom = rng() < 0.55 ? 'bottom' : 'zoom';
-    }
-
-    // Choose lyric style & coordinate position harmoniously with the character's framing preset
+    // Choose lyric style & position only when Pattern A ('char-lyric') or Pattern B ('bg-lyric')
     const style: MvLyricStyle = isFinaleCut
       ? 'slant-slam'
       : lyricStyles[(idx + Math.floor(rng() * 2)) % lyricStyles.length];
 
-    const lyricText = dlgItem
-      ? excerptMvLyric(dlgItem.text, rng, style === 'vertical-cutin')
-      : '';
+    const lyricText =
+      showLyric && dlgItem
+        ? excerptMvLyric(dlgItem.text, rng, style === 'vertical-cutin')
+        : '';
 
     let anchorX: 'left' | 'center' | 'right' = 'center';
     let anchorY: 'top' | 'center' | 'bottom' = 'center';
@@ -1003,9 +1104,15 @@ export function buildMvPlan(
 
     if (isFinaleCut) {
       anchorX = 'center';
-      anchorY = 'bottom';
+      anchorY = showChar ? 'bottom' : 'center';
       verticalSide = 'right';
       slideDir = 1;
+    } else if (composition === 'bg-lyric') {
+      // Pattern B: no character on screen -> command the open center of the scenery!
+      anchorX = 'center';
+      anchorY = 'center';
+      verticalSide = idx % 2 === 0 ? 'left' : 'right';
+      slideDir = idx % 2 === 0 ? 1 : -1;
     } else if (charPreset === 'left' || charPreset === 'closeup-left') {
       anchorX = style === 'slant-slam' && rng() < 0.35 ? 'center' : 'right';
       anchorY = rng() < 0.45 ? 'center' : rng() < 0.72 ? 'top' : 'bottom';
@@ -1017,7 +1124,6 @@ export function buildMvPlan(
       verticalSide = 'left';
       slideDir = 1;
     } else {
-      // 'center' or 'closeup-center': keep face clear by placing lyric lower, upper, or bold vertical edge
       anchorX = 'center';
       anchorY = rng() < 0.62 ? 'bottom' : 'top';
       verticalSide = idx % 2 === 0 ? 'left' : 'right';
@@ -1055,6 +1161,7 @@ export function buildMvPlan(
       endSec,
       beatCount,
       isFinaleCut,
+      composition,
       bgUrl,
       prevBgUrl,
       bgTransition,
@@ -1062,36 +1169,38 @@ export function buildMvPlan(
       zoomDir: idx % 2 === 0 ? 1 : -1,
       panDirX: (rng() - 0.5) * 4.0,
       panDirY: (rng() - 0.5) * 2.5,
-      character: selectedChar
-        ? {
-            key: selectedChar.key,
-            displayName: selectedChar.displayName,
-            avatarUrl: selectedChar.avatarUrl,
-            color: selectedChar.color,
-            preset: charPreset,
-            enterFrom,
-            closeupScale,
-          }
-        : null,
-      lyric: lyricText && dlgItem
-        ? {
-            text: lyricText,
-            speaker: dlgItem.speaker,
-            style,
-            accentColor: dlgItem.color,
-            tiltDeg: isFinaleCut
-              ? -2
-              : style === 'slant-slam'
-                ? rng() < 0.5
-                  ? -5
-                  : 4
-                : 0,
-            anchorX,
-            anchorY,
-            slideDir,
-            verticalSide,
-          }
-        : null,
+      character:
+        showChar && selectedChar
+          ? {
+              key: selectedChar.key,
+              displayName: selectedChar.displayName,
+              avatarUrl: selectedChar.avatarUrl,
+              color: selectedChar.color,
+              preset: charPreset,
+              enterFrom,
+              closeupScale,
+            }
+          : null,
+      lyric:
+        showLyric && lyricText && dlgItem
+          ? {
+              text: lyricText,
+              speaker: dlgItem.speaker,
+              style,
+              accentColor: dlgItem.color,
+              tiltDeg: isFinaleCut
+                ? -2
+                : style === 'slant-slam'
+                  ? rng() < 0.5
+                    ? -5
+                    : 4
+                  : 0,
+              anchorX,
+              anchorY,
+              slideDir,
+              verticalSide,
+            }
+          : null,
     });
 
     prevBgUrl = bgUrl;

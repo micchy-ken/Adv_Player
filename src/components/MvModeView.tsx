@@ -553,11 +553,12 @@ export default function MvModeView({
     );
   };
 
-  // Lyric cut-in motion — 3 distinct requested animation styles + finale signature boost
+  // Lyric cut-in motion — 3 distinct requested animation styles + Pattern B hero scale & finale boost
   const renderKineticLyric = (cut: MvBeatCut) => {
     if (!cut.lyric) return null;
     const { text, style, accentColor, tiltDeg, anchorX, anchorY, slideDir, verticalSide } =
       cut.lyric;
+    const isBgHero = cut.composition === 'bg-lyric';
 
     if (style === 'vertical-cutin') {
       const p = cubicBezierSnapOut(clamp01(localT / 0.12));
@@ -569,13 +570,22 @@ export default function MvModeView({
         <div
           key={`${cut.id}-lyric`}
           className="absolute top-1/2 z-40 pointer-events-none flex items-center gap-4 will-change-transform"
-          style={{
-            left: isLeft ? 'clamp(28px, 7.5vw, 116px)' : undefined,
-            right: !isLeft ? 'clamp(28px, 7.5vw, 116px)' : undefined,
-            transform: `translate3d(0, calc(-50% + ${slideY}px), 0) scale(${scale})`,
-            transformOrigin: 'center center',
-            opacity: localT < 0.015 ? 0.85 : 1,
-          }}
+          style={
+            isBgHero
+              ? {
+                  left: '50%',
+                  transform: `translate3d(-50%, calc(-50% + ${slideY}px), 0) scale(${scale})`,
+                  transformOrigin: 'center center',
+                  opacity: localT < 0.015 ? 0.85 : 1,
+                }
+              : {
+                  left: isLeft ? 'clamp(28px, 7.5vw, 116px)' : undefined,
+                  right: !isLeft ? 'clamp(28px, 7.5vw, 116px)' : undefined,
+                  transform: `translate3d(0, calc(-50% + ${slideY}px), 0) scale(${scale})`,
+                  transformOrigin: 'center center',
+                  opacity: localT < 0.015 ? 0.85 : 1,
+                }
+          }
         >
           <div
             className="w-1.5 sm:w-2 self-stretch shrink-0"
@@ -593,15 +603,20 @@ export default function MvModeView({
               textOrientation: 'upright',
               fontFamily: MV_SANS_FONT_FAMILY,
               fontWeight: 900,
-              fontSize:
-                text.length <= 4
+              fontSize: isBgHero
+                ? text.length <= 4
+                  ? 'clamp(56px, 10.5vw, 132px)'
+                  : text.length <= 7
+                    ? 'clamp(44px, 7.8vw, 96px)'
+                    : 'clamp(34px, 5.8vw, 72px)'
+                : text.length <= 4
                   ? 'clamp(46px, 8.5vw, 108px)'
                   : text.length <= 7
                     ? 'clamp(36px, 6.2vw, 78px)'
                     : 'clamp(28px, 4.8vw, 60px)',
               lineHeight: 1.08,
               letterSpacing: '0.08em',
-              maxHeight: '80vh',
+              maxHeight: '82vh',
               textShadow:
                 '0 4px 0 rgba(0,0,0,0.92), 0 0 28px rgba(0,0,0,0.85), -2px -2px 0 rgba(0,0,0,0.75)',
               WebkitTextStroke: '1.5px rgba(0, 0, 0, 0.72)',
@@ -616,7 +631,13 @@ export default function MvModeView({
     if (style === 'fast-slide') {
       const p = cubicBezierSnapOut(clamp01(localT / 0.15));
       const offsetVw = lerp(slideDir * -68, 0, p);
-      const topPos = anchorY === 'top' ? '20%' : anchorY === 'bottom' ? '76%' : '48%';
+      const topPos = isBgHero
+        ? '50%'
+        : anchorY === 'top'
+          ? '20%'
+          : anchorY === 'bottom'
+            ? '76%'
+            : '48%';
       const alignClass =
         anchorX === 'left'
           ? 'left-[6vw] text-left items-start'
@@ -627,13 +648,13 @@ export default function MvModeView({
       return (
         <div
           key={`${cut.id}-lyric`}
-          className={`absolute z-40 pointer-events-none flex flex-col max-w-[82vw] will-change-transform ${alignClass}`}
+          className={`absolute z-40 pointer-events-none flex flex-col max-w-[88vw] will-change-transform ${alignClass}`}
           style={{
             top: topPos,
             transform: `${anchorX === 'center' ? 'translateX(-50%) ' : ''}translate3d(${offsetVw}vw, -50%, 0)`,
           }}
         >
-          <div className="relative inline-block px-4 py-1.5">
+          <div className="relative inline-block px-5 py-2">
             <div
               className="absolute inset-0 -skew-x-12 bg-black/80 border-l-4"
               style={{ borderColor: accentColor }}
@@ -643,8 +664,11 @@ export default function MvModeView({
               style={{
                 fontFamily: MV_SANS_FONT_FAMILY,
                 fontWeight: 900,
-                fontSize:
-                  text.length <= 7
+                fontSize: isBgHero
+                  ? text.length <= 7
+                    ? 'clamp(42px, 8vw, 108px)'
+                    : 'clamp(32px, 5.8vw, 78px)'
+                  : text.length <= 7
                     ? 'clamp(34px, 6.2vw, 82px)'
                     : 'clamp(26px, 4.6vw, 62px)',
                 lineHeight: 1.12,
@@ -661,20 +685,37 @@ export default function MvModeView({
 
     // Slant & Slam: scale(1.8) -> scale(1.0) in 0.12s and dead-stop
     const p = cubicBezierSnapOut(clamp01(localT / 0.12));
-    const scale = lerp(cut.isFinaleCut ? 1.9 : 1.8, 1.0, p);
+    const scale = lerp(cut.isFinaleCut || isBgHero ? 1.9 : 1.8, 1.0, p);
     const topPos = cut.isFinaleCut
-      ? '75%'
-      : anchorY === 'top'
-        ? '22%'
-        : anchorY === 'bottom'
-          ? '75%'
-          : '50%';
-    const leftPos = anchorX === 'left' ? '34%' : anchorX === 'right' ? '66%' : '50%';
+      ? cut.character
+        ? '75%'
+        : '50%'
+      : isBgHero
+        ? '50%'
+        : anchorY === 'top'
+          ? '22%'
+          : anchorY === 'bottom'
+            ? '75%'
+            : '50%';
+    const leftPos =
+      isBgHero || anchorX === 'center'
+        ? '50%'
+        : anchorX === 'left'
+          ? '34%'
+          : '66%';
+
+    const slamFontSize = isBgHero
+      ? text.length <= 7
+        ? 'clamp(50px, 9.5vw, 124px)'
+        : 'clamp(34px, 6.6vw, 88px)'
+      : text.length <= 7
+        ? 'clamp(42px, 8vw, 102px)'
+        : 'clamp(30px, 5.6vw, 76px)';
 
     return (
       <div
         key={`${cut.id}-lyric`}
-        className="absolute z-40 pointer-events-none max-w-[88vw] text-center will-change-transform"
+        className="absolute z-40 pointer-events-none max-w-[90vw] text-center will-change-transform"
         style={{
           top: topPos,
           left: leftPos,
@@ -696,10 +737,7 @@ export default function MvModeView({
               style={{
                 fontFamily: MV_SANS_FONT_FAMILY,
                 fontWeight: 900,
-                fontSize:
-                  text.length <= 7
-                    ? 'clamp(42px, 8vw, 102px)'
-                    : 'clamp(30px, 5.6vw, 76px)',
+                fontSize: slamFontSize,
                 lineHeight: 1.1,
                 letterSpacing: '0.03em',
                 color: accentColor,
@@ -715,10 +753,7 @@ export default function MvModeView({
             style={{
               fontFamily: MV_SANS_FONT_FAMILY,
               fontWeight: 900,
-              fontSize:
-                text.length <= 7
-                  ? 'clamp(42px, 8vw, 102px)'
-                  : 'clamp(30px, 5.6vw, 76px)',
+              fontSize: slamFontSize,
               lineHeight: 1.1,
               letterSpacing: '0.03em',
               textShadow:
@@ -795,7 +830,12 @@ export default function MvModeView({
                     }
                     className="w-full h-full object-cover"
                     style={{
-                      filter: 'contrast(1.12) saturate(1.14) brightness(0.74)',
+                      filter:
+                        activeCut.composition === 'bg-lyric'
+                          ? 'contrast(1.1) saturate(1.16) brightness(0.84)'
+                          : activeCut.composition === 'char-only'
+                            ? 'contrast(1.1) saturate(1.14) brightness(0.8)'
+                            : 'contrast(1.12) saturate(1.14) brightness(0.74)',
                     }}
                   />
                 ) : (
@@ -818,7 +858,17 @@ export default function MvModeView({
               )}
 
             {/* High-contrast MV scrim + dynamic beat vignette */}
-            <div className="absolute inset-0 bg-black/38 pointer-events-none" />
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                backgroundColor:
+                  activeCut.composition === 'bg-lyric'
+                    ? 'rgba(0,0,0,0.3)'
+                    : activeCut.composition === 'char-only'
+                      ? 'rgba(0,0,0,0.28)'
+                      : 'rgba(0,0,0,0.38)',
+              }}
+            />
             <div
               className="absolute inset-0 pointer-events-none"
               style={{
@@ -832,8 +882,13 @@ export default function MvModeView({
             <div className="absolute inset-x-0 bottom-0 h-[5vh] bg-black/90 pointer-events-none" />
           </div>
 
-          {/* LAYER 1.5 (AMBIENT DENSITY): Uniformly sampled flowing horizontal & vertical text layer */}
-          <div className="absolute inset-0 z-20 overflow-hidden pointer-events-none">
+          {/* LAYER 1.5 (AMBIENT DENSITY): Softened on Pattern C breather cuts for clean visual rest */}
+          <div
+            className="absolute inset-0 z-20 overflow-hidden pointer-events-none"
+            style={{
+              opacity: activeCut.composition === 'char-only' ? 0.45 : 1,
+            }}
+          >
             {plan.ambientTracks.map((track) => {
               const p = (t - track.startSec) / track.travelSec;
               if (p < -0.02 || p > 1.02) return null;
