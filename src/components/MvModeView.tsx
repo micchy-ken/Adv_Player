@@ -92,7 +92,6 @@ function getBgTransitionStyle(
 
   switch (transition) {
     case 'diagonal-left': {
-      // Diagonal blade slicing from left -> right across the viewport
       const topX = lerp(-25, 125, e);
       const bottomX = lerp(-55, 100, e);
       return {
@@ -101,7 +100,6 @@ function getBgTransitionStyle(
       };
     }
     case 'diagonal-right': {
-      // Diagonal blade slicing from right -> left across the viewport
       const topX = lerp(125, -25, e);
       const bottomX = lerp(155, 0, e);
       return {
@@ -126,17 +124,17 @@ function getBgTransitionStyle(
   }
 }
 
-/** Find active cut in O(log n) */
-function findActiveCut(cuts: MvBeatCut[], t: number): MvBeatCut | null {
+/** Find active cut in O(log n) using exact absolute beat count (zero cumulative drift) */
+function findActiveCutByBeat(cuts: MvBeatCut[], exactBeat: number): MvBeatCut | null {
   if (cuts.length === 0) return null;
   let lo = 0;
   let hi = cuts.length - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
     const c = cuts[mid];
-    if (t < c.startSec) {
+    if (exactBeat < c.startBeat) {
       hi = mid - 1;
-    } else if (t >= c.endSec) {
+    } else if (exactBeat >= c.endBeat) {
       lo = mid + 1;
     } else {
       return c;
@@ -164,6 +162,7 @@ export default function MvModeView({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const finishedSignaledRef = useRef(false);
+  const startPerfTimeRef = useRef<number | null>(null);
 
   // ESC closes when previewing interactively
   useEffect(() => {
@@ -176,10 +175,11 @@ export default function MvModeView({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  // Preload all scenario backgrounds & portraits before starting the beat clock
+  // Preload all scenario backgrounds & portraits before starting the absolute beat clock
   useEffect(() => {
     let cancelled = false;
     finishedSignaledRef.current = false;
+    startPerfTimeRef.current = null;
     if (typeof window !== 'undefined') {
       window.__STORY_FINISHED__ = false;
     }
@@ -225,18 +225,16 @@ export default function MvModeView({
     };
   }, [plan]);
 
-  // Single master requestAnimationFrame timeline (0 -> plan.totalDurationSec)
+  // Master absolute-time timeline anchored directly to performance.now() (zero BPM drift)
   useEffect(() => {
     if (!isReady) return;
 
     let rafId: number | null = null;
-    let startTs: number | null = null;
+    startPerfTimeRef.current = performance.now();
 
-    const tick = (now: number) => {
-      if (startTs === null) {
-        startTs = now;
-      }
-      const nextElapsed = (now - startTs) / 1000;
+    const tick = () => {
+      const origin = startPerfTimeRef.current ?? performance.now();
+      const nextElapsed = Math.max(0, (performance.now() - origin) / 1000);
 
       if (nextElapsed >= plan.totalDurationSec) {
         setElapsedSec(plan.totalDurationSec);
@@ -273,7 +271,7 @@ export default function MvModeView({
           if (typeof window !== 'undefined') {
             window.__STORY_FINISHED__ = false;
           }
-          startTs = now;
+          startPerfTimeRef.current = performance.now();
           setElapsedSec(0);
           rafId = window.requestAnimationFrame(tick);
         }
@@ -294,20 +292,23 @@ export default function MvModeView({
   }, [isReady, plan, loop]);
 
   // ---------------------------------------------------------------------------
-  // Timeline calculations
+  // Absolute-clock beat calculations (computed fresh every frame from elapsedSec)
   // ---------------------------------------------------------------------------
   const t = elapsedSec;
-  const inMainPhase = isReady && t < plan.mainDurationSec;
-  const inCreditsPhase = isReady && t >= plan.mainDurationSec;
-  const activeCut = inMainPhase ? findActiveCut(plan.cuts, t) : null;
+  const exactBeat = (t * plan.bpm) / 60;
+  const inMainPhase = isReady && exactBeat < plan.totalMainBeats;
+  const inCreditsPhase = isReady && exactBeat >= plan.totalMainBeats;
+  const activeCut = inMainPhase ? findActiveCutByBeat(plan.cuts, exactBeat) : null;
 
-  // Per-cut local timing
-  const localT = activeCut ? Math.max(0, t - activeCut.startSec) : 0;
-  const cutDur = activeCut ? Math.max(0.05, activeCut.endSec - activeCut.startSec) : 1;
-  const cutProgress = clamp01(localT / cutDur);
+  // Per-cut beat-derived local timing (zero drift relative to exactBeat)
+  const beatWithinCut = activeCut ? Math.max(0, exactBeat - activeCut.startBeat) : 0;
+  const localT = beatWithinCut * plan.beatSec;
+  const cutDur = activeCut ? Math.max(0.05, activeCut.beatCount * plan.beatSec) : 1;
+  const cutProgress = activeCut ? clamp01(beatWithinCut / Math.max(1, activeCut.beatCount)) : 0;
 
-  // Per-beat micro-pulse (so every beat within 2-beat/4-beat cuts still breathes rhythmically)
-  const beatLocalT = t % plan.beatSec;
+  // Per-beat absolute phase (0..1 inside current beat) for rhythmic micro-kick
+  const beatPhase = exactBeat - Math.floor(exactBeat);
+  const beatLocalT = beatPhase * plan.beatSec;
   const beatKick = beatLocalT < 0.11 ? (1 - beatLocalT / 0.11) * (1 - beatLocalT / 0.11) : 0;
 
   // Camera impact FX on beat cuts (camera shake + zoom punch)
@@ -320,7 +321,7 @@ export default function MvModeView({
       activeCut.impactFx === 'shake' || activeCut.impactFx === 'flash-shake';
     if (hasShake && localT < 0.12) {
       const decay = 1 - localT / 0.12;
-      const amp = 11 * decay * decay;
+      const amp = (activeCut.isFinaleCut ? 15 : 11) * decay * decay;
       cameraShakeX = Math.sin(localT * 190 + activeCut.index * 2.1) * amp;
       cameraShakeY = Math.cos(localT * 230 + activeCut.index * 1.7) * (amp * 0.72);
     }
@@ -338,14 +339,14 @@ export default function MvModeView({
     (activeCut.impactFx === 'flash' || activeCut.impactFx === 'flash-shake') &&
     localT < 0.085
   ) {
-    flashOpacity = (1 - localT / 0.085) * 0.82;
+    flashOpacity = (1 - localT / 0.085) * (activeCut.isFinaleCut ? 0.9 : 0.82);
   }
 
-  // Final beat snap-to-black flash-out (0.14s crisp flash right at mainDurationSec)
+  // Final beat snap-to-black flash-out (exact beat boundary: totalMainBeats)
   const creditsLocalT = Math.max(0, t - plan.mainDurationSec);
   const endingFlashOpacity =
     inCreditsPhase && creditsLocalT < 0.14
-      ? (1 - creditsLocalT / 0.14) * 0.9
+      ? (1 - creditsLocalT / 0.14) * 0.92
       : 0;
 
   // Credits opacity: appear cleanly right after flash-out, hold, fade to pure black at duration
@@ -365,55 +366,200 @@ export default function MvModeView({
     }
   }
 
-  // Background wipe / slide progress (snappy 0.16s transition, zero lingering fade)
+  // Background wipe / slide progress (snappy 0.16s transition, zero soft fade)
   const bgTransDur = Math.min(0.16, cutDur * 0.55);
   const bgTransProgress = clamp01(localT / Math.max(0.04, bgTransDur));
   const bgTransStyle = activeCut
     ? getBgTransitionStyle(activeCut.bgTransition, bgTransProgress)
     : { transformOffset: 'translate3d(0, 0, 0)' };
 
-  const showPrevBg =
-    Boolean(
-      activeCut &&
-        activeCut.prevBgUrl &&
-        activeCut.bgTransition !== 'hard-cut' &&
-        bgTransProgress < 0.995
-    );
+  const showPrevBg = Boolean(
+    activeCut &&
+      activeCut.prevBgUrl &&
+      activeCut.bgTransition !== 'hard-cut' &&
+      bgTransProgress < 0.995
+  );
 
-  // Subtle dynamic drift inside the cut so images feel alive without soft crossfades
+  // Dynamic subtle background drift within each cut
   const bgMotionScale = activeCut
-    ? activeCut.zoomDir === 1
-      ? lerp(1.06, 1.13, cutProgress)
-      : lerp(1.13, 1.06, cutProgress)
+    ? activeCut.isFinaleCut
+      ? lerp(1.08, 1.18, cutProgress)
+      : activeCut.zoomDir === 1
+        ? lerp(1.06, 1.13, cutProgress)
+        : lerp(1.13, 1.06, cutProgress)
     : 1.08;
-  const bgMotionX = activeCut ? lerp(-activeCut.panDirX * 0.4, activeCut.panDirX * 0.4, cutProgress) : 0;
-  const bgMotionY = activeCut ? lerp(-activeCut.panDirY * 0.4, activeCut.panDirY * 0.4, cutProgress) : 0;
+  const bgMotionX = activeCut
+    ? lerp(-activeCut.panDirX * 0.4, activeCut.panDirX * 0.4, cutProgress)
+    : 0;
+  const bgMotionY = activeCut
+    ? lerp(-activeCut.panDirY * 0.4, activeCut.panDirY * 0.4, cutProgress)
+    : 0;
 
-  // Character cut-in motion (instant cut on beat + 0.12s cubic-bezier(0.16,1,0.3,1) slam)
-  const charEnterProgress = cubicBezierSnapOut(clamp01(localT / 0.12));
-  const getCharTransform = (cut: MvBeatCut): string => {
-    if (!cut.character) return 'none';
-    const settleDrift = lerp(0, cut.character.side === 'right' ? -10 : 10, cutProgress);
+  // Character cut-in renderer with rich framing preset variations (left, right, center, face close-ups)
+  const renderCharacterPreset = (cut: MvBeatCut) => {
+    const char = cut.character;
+    if (!char) return null;
+
+    const enterP = cubicBezierSnapOut(clamp01(localT / 0.12));
+    const isCloseup = char.preset.startsWith('closeup-');
+    const isCenter = char.preset === 'center' || char.preset === 'closeup-center';
+    const isLeft = char.preset === 'left' || char.preset === 'closeup-left';
+    const isRight = char.preset === 'right' || char.preset === 'closeup-right';
+
     let enterX = 0;
     let enterY = 0;
-    if (cut.character.enterFrom === 'left') {
-      enterX = lerp(-120, 0, charEnterProgress);
-    } else if (cut.character.enterFrom === 'right') {
-      enterX = lerp(120, 0, charEnterProgress);
+    let enterScale = 1;
+
+    if (char.enterFrom === 'left') {
+      enterX = lerp(-140, 0, enterP);
+    } else if (char.enterFrom === 'right') {
+      enterX = lerp(140, 0, enterP);
+    } else if (char.enterFrom === 'bottom') {
+      enterY = lerp(120, 0, enterP);
     } else {
-      enterY = lerp(110, 0, charEnterProgress);
+      // 'zoom' punch entrance for dramatic center & close-up cuts
+      enterScale = lerp(1.24, 1.0, enterP);
     }
-    const charScale = lerp(1.06, 1.0, charEnterProgress) + beatKick * 0.015;
-    return `translate3d(${enterX + settleDrift}px, ${enterY}px, 0) scale(${charScale})`;
+
+    const driftX = isLeft
+      ? lerp(0, 12, cutProgress)
+      : isRight
+        ? lerp(0, -12, cutProgress)
+        : 0;
+    const containerScale = enterScale + beatKick * 0.015;
+
+    // Inner portrait image scale: dramatic face close-up zooms into upper face (50% 18%)
+    const imgScale = isCloseup
+      ? lerp(char.closeupScale, char.closeupScale + (cut.isFinaleCut ? 0.1 : 0.05), cutProgress)
+      : lerp(1.0, 1.04, cutProgress);
+
+    // Positioning container per preset
+    const wrapperStyle: React.CSSProperties = isCenter
+      ? {
+          left: '50%',
+          bottom: isCloseup ? '6vh' : '5vh',
+          transform: `translate3d(calc(-50% + ${enterX}px), ${enterY}px, 0) scale(${containerScale})`,
+          transformOrigin: 'center bottom',
+        }
+      : {
+          left: isLeft ? 'clamp(14px, 4.5vw, 72px)' : undefined,
+          right: isRight ? 'clamp(14px, 4.5vw, 72px)' : undefined,
+          bottom: isCloseup ? '6vh' : '5vh',
+          transform: `translate3d(${enterX + driftX}px, ${enterY}px, 0) scale(${containerScale})`,
+          transformOrigin: isLeft ? 'left bottom' : 'right bottom',
+        };
+
+    // Frame silhouette varies by preset so every cut has distinct layout energy
+    let frameStyle: React.CSSProperties;
+    let frameClipPath: string | undefined;
+
+    if (char.preset === 'closeup-center') {
+      frameStyle = {
+        width: cut.isFinaleCut ? 'clamp(300px, 56vw, 720px)' : 'clamp(280px, 46vw, 620px)',
+        height: cut.isFinaleCut ? 'clamp(300px, 76vh, 660px)' : 'clamp(280px, 70vh, 600px)',
+      };
+      frameClipPath = cut.isFinaleCut
+        ? 'polygon(3% 0%, 100% 0%, 97% 100%, 0% 100%)'
+        : 'polygon(4% 0%, 100% 2%, 96% 100%, 0% 98%)';
+    } else if (char.preset === 'closeup-left') {
+      frameStyle = {
+        width: 'clamp(260px, 40vw, 540px)',
+        height: 'clamp(290px, 74vh, 640px)',
+      };
+      frameClipPath = 'polygon(0% 0%, 100% 0%, 88% 100%, 0% 100%)';
+    } else if (char.preset === 'closeup-right') {
+      frameStyle = {
+        width: 'clamp(260px, 40vw, 540px)',
+        height: 'clamp(290px, 74vh, 640px)',
+      };
+      frameClipPath = 'polygon(12% 0%, 100% 0%, 100% 100%, 0% 100%)';
+    } else if (char.preset === 'center') {
+      frameStyle = {
+        width: 'clamp(230px, 34vw, 440px)',
+        height: 'clamp(270px, 66vh, 580px)',
+      };
+    } else {
+      // Standard left / right MV cut-in
+      frameStyle = {
+        height: 'clamp(230px, 56vh, 500px)',
+        aspectRatio: '3 / 4',
+      };
+    }
+
+    return (
+      <div
+        key={`${cut.id}-char`}
+        className="absolute z-30 pointer-events-none flex items-end will-change-transform"
+        style={wrapperStyle}
+      >
+        <div className="relative">
+          {/* Graphic accent slab behind portrait */}
+          <div
+            className="absolute -inset-2 opacity-85"
+            style={{
+              backgroundColor: char.color,
+              clipPath: frameClipPath,
+              transform: `translate3d(${isLeft ? -10 : isRight ? 10 : 0}px, ${isCenter ? 10 : 8}px, 0) skewX(${isLeft ? 5 : isRight ? -5 : -3}deg)`,
+            }}
+          />
+          <div
+            className="relative overflow-hidden border-2 border-white/85 bg-zinc-950 shadow-[0_24px_60px_rgba(0,0,0,0.88)]"
+            style={{
+              ...frameStyle,
+              clipPath: frameClipPath,
+            }}
+          >
+            {!failedImages[char.avatarUrl] ? (
+              <img
+                src={char.avatarUrl}
+                alt={char.displayName}
+                referrerPolicy="no-referrer"
+                onError={() =>
+                  setFailedImages((prev) => ({
+                    ...prev,
+                    [char.avatarUrl]: true,
+                  }))
+                }
+                className="w-full h-full object-cover will-change-transform"
+                style={{
+                  objectPosition: isCloseup ? '50% 16%' : '50% 10%',
+                  transform: `scale(${imgScale})`,
+                  transformOrigin: isCloseup ? '50% 18%' : '50% 12%',
+                  filter: cut.isFinaleCut
+                    ? 'contrast(1.1) saturate(1.12)'
+                    : 'contrast(1.06) saturate(1.08)',
+                }}
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center bg-zinc-900 text-white font-black text-xl tracking-widest">
+                {char.displayName}
+              </div>
+            )}
+            <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/88 via-black/38 to-transparent" />
+            {!cut.isFinaleCut && (
+              <div className="absolute bottom-2.5 left-4 right-4 flex items-center justify-between">
+                <span className="text-xs font-black tracking-[0.22em] text-white/95 uppercase drop-shadow">
+                  {char.displayName}
+                </span>
+                <span
+                  className="w-2.5 h-2.5 shrink-0"
+                  style={{ backgroundColor: char.color }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
   };
 
-  // Lyric cut-in motion — 3 distinct requested animation styles
+  // Lyric cut-in motion — 3 distinct requested animation styles + finale signature boost
   const renderKineticLyric = (cut: MvBeatCut) => {
     if (!cut.lyric) return null;
-    const { text, style, accentColor, tiltDeg, anchorX, anchorY, slideDir, verticalSide } = cut.lyric;
+    const { text, style, accentColor, tiltDeg, anchorX, anchorY, slideDir, verticalSide } =
+      cut.lyric;
 
     if (style === 'vertical-cutin') {
-      // Vertical Cut-In: writing-mode: vertical-rl, bold slam in 0.12s
       const p = cubicBezierSnapOut(clamp01(localT / 0.12));
       const scale = lerp(1.55, 1.0, p);
       const slideY = lerp(-36, 0, p);
@@ -424,14 +570,13 @@ export default function MvModeView({
           key={`${cut.id}-lyric`}
           className="absolute top-1/2 z-40 pointer-events-none flex items-center gap-4 will-change-transform"
           style={{
-            left: isLeft ? 'clamp(28px, 8vw, 120px)' : undefined,
-            right: !isLeft ? 'clamp(28px, 8vw, 120px)' : undefined,
+            left: isLeft ? 'clamp(28px, 7.5vw, 116px)' : undefined,
+            right: !isLeft ? 'clamp(28px, 7.5vw, 116px)' : undefined,
             transform: `translate3d(0, calc(-50% + ${slideY}px), 0) scale(${scale})`,
             transformOrigin: 'center center',
             opacity: localT < 0.015 ? 0.85 : 1,
           }}
         >
-          {/* Sharp accent vertical bar */}
           <div
             className="w-1.5 sm:w-2 self-stretch shrink-0"
             style={{
@@ -469,10 +614,9 @@ export default function MvModeView({
     }
 
     if (style === 'fast-slide') {
-      // Fast Slide-In: 0.15s off-screen slide with abrupt stop (cubic-bezier(0.16, 1, 0.3, 1))
       const p = cubicBezierSnapOut(clamp01(localT / 0.15));
       const offsetVw = lerp(slideDir * -68, 0, p);
-      const topPos = anchorY === 'top' ? '22%' : anchorY === 'bottom' ? '74%' : '48%';
+      const topPos = anchorY === 'top' ? '20%' : anchorY === 'bottom' ? '76%' : '48%';
       const alignClass =
         anchorX === 'left'
           ? 'left-[6vw] text-left items-start'
@@ -483,16 +627,15 @@ export default function MvModeView({
       return (
         <div
           key={`${cut.id}-lyric`}
-          className={`absolute z-40 pointer-events-none flex flex-col max-w-[78vw] will-change-transform ${alignClass}`}
+          className={`absolute z-40 pointer-events-none flex flex-col max-w-[82vw] will-change-transform ${alignClass}`}
           style={{
             top: topPos,
             transform: `${anchorX === 'center' ? 'translateX(-50%) ' : ''}translate3d(${offsetVw}vw, -50%, 0)`,
           }}
         >
-          {/* Graphic tape-like high-contrast kinetic headline */}
           <div className="relative inline-block px-4 py-1.5">
             <div
-              className="absolute inset-0 -skew-x-12 bg-black/78 border-l-4"
+              className="absolute inset-0 -skew-x-12 bg-black/80 border-l-4"
               style={{ borderColor: accentColor }}
             />
             <span
@@ -516,16 +659,22 @@ export default function MvModeView({
       );
     }
 
-    // Slant & Slam: scale(1.8) -> scale(1.0) in 0.12s and snap-stop dead!
+    // Slant & Slam: scale(1.8) -> scale(1.0) in 0.12s and dead-stop
     const p = cubicBezierSnapOut(clamp01(localT / 0.12));
-    const scale = lerp(1.8, 1.0, p);
-    const topPos = anchorY === 'top' ? '24%' : anchorY === 'bottom' ? '72%' : '50%';
+    const scale = lerp(cut.isFinaleCut ? 1.9 : 1.8, 1.0, p);
+    const topPos = cut.isFinaleCut
+      ? '75%'
+      : anchorY === 'top'
+        ? '22%'
+        : anchorY === 'bottom'
+          ? '75%'
+          : '50%';
     const leftPos = anchorX === 'left' ? '34%' : anchorX === 'right' ? '66%' : '50%';
 
     return (
       <div
         key={`${cut.id}-lyric`}
-        className="absolute z-40 pointer-events-none max-w-[86vw] text-center will-change-transform"
+        className="absolute z-40 pointer-events-none max-w-[88vw] text-center will-change-transform"
         style={{
           top: topPos,
           left: leftPos,
@@ -533,23 +682,28 @@ export default function MvModeView({
           transformOrigin: 'center center',
         }}
       >
-        <div className="relative inline-block">
-          {/* Hard chromatic offset echo only during the 0.12s slam impact */}
+        <div className="relative inline-block px-5 py-2">
+          {cut.isFinaleCut && (
+            <div
+              className="absolute inset-0 -skew-x-6 bg-black/68 border-y-2"
+              style={{ borderColor: accentColor }}
+            />
+          )}
           {localT < 0.12 && (
             <span
               aria-hidden="true"
-              className="absolute inset-0 select-none pointer-events-none whitespace-nowrap"
+              className="absolute inset-0 flex items-center justify-center select-none pointer-events-none whitespace-nowrap"
               style={{
                 fontFamily: MV_SANS_FONT_FAMILY,
                 fontWeight: 900,
                 fontSize:
                   text.length <= 7
-                    ? 'clamp(40px, 7.6vw, 96px)'
-                    : 'clamp(28px, 5.4vw, 72px)',
+                    ? 'clamp(42px, 8vw, 102px)'
+                    : 'clamp(30px, 5.6vw, 76px)',
                 lineHeight: 1.1,
                 letterSpacing: '0.03em',
                 color: accentColor,
-                opacity: (1 - p) * 0.75,
+                opacity: (1 - p) * 0.78,
                 transform: `translate3d(${(1 - p) * 14}px, ${(1 - p) * -8}px, 0)`,
               }}
             >
@@ -563,26 +717,27 @@ export default function MvModeView({
               fontWeight: 900,
               fontSize:
                 text.length <= 7
-                  ? 'clamp(40px, 7.6vw, 96px)'
-                  : 'clamp(28px, 5.4vw, 72px)',
+                  ? 'clamp(42px, 8vw, 102px)'
+                  : 'clamp(30px, 5.6vw, 76px)',
               lineHeight: 1.1,
               letterSpacing: '0.03em',
               textShadow:
-                '0 5px 0 rgba(0,0,0,0.95), 0 10px 30px rgba(0,0,0,0.85), -2px -2px 0 rgba(0,0,0,0.8)',
+                '0 5px 0 rgba(0,0,0,0.95), 0 10px 30px rgba(0,0,0,0.88), -2px -2px 0 rgba(0,0,0,0.82)',
               WebkitTextStroke: '1.5px rgba(0,0,0,0.78)',
             }}
           >
             {text}
           </span>
-          {/* Sharp underline accent bar snapping under the slammed lyric */}
-          <div
-            className="h-1.5 mt-1.5 mx-auto"
-            style={{
-              backgroundColor: accentColor,
-              width: `${Math.round(p * 100)}%`,
-              boxShadow: `0 0 16px ${accentColor}`,
-            }}
-          />
+          {!cut.isFinaleCut && (
+            <div
+              className="h-1.5 mt-1.5 mx-auto"
+              style={{
+                backgroundColor: accentColor,
+                width: `${Math.round(p * 100)}%`,
+                boxShadow: `0 0 16px ${accentColor}`,
+              }}
+            />
+          )}
         </div>
       </div>
     );
@@ -605,7 +760,6 @@ export default function MvModeView({
         >
           {/* LAYER 1 (BACK): Instant Cut / Diagonal Mask / Fast Slide Backgrounds */}
           <div className="absolute inset-0 z-10 overflow-hidden bg-zinc-950">
-            {/* Previous background underneath during diagonal wipe or slide-in */}
             {showPrevBg && activeCut.prevBgUrl && !failedImages[activeCut.prevBgUrl] && (
               <div className="absolute inset-0">
                 <img
@@ -617,7 +771,6 @@ export default function MvModeView({
               </div>
             )}
 
-            {/* Incoming / Active background with crisp beat transition */}
             <div
               key={`${activeCut.id}-bg`}
               className="absolute inset-0 will-change-transform"
@@ -651,14 +804,14 @@ export default function MvModeView({
               </div>
             </div>
 
-            {/* Graphic diagonal slash edge line visible right during a diagonal wipe */}
             {(activeCut.bgTransition === 'diagonal-left' ||
               activeCut.bgTransition === 'diagonal-right') &&
               bgTransProgress < 0.92 && (
                 <div
                   className="absolute inset-0 pointer-events-none"
                   style={{
-                    background: `linear-gradient(115deg, transparent 48%, rgba(255,255,255,0.65) 50%, transparent 52%)`,
+                    background:
+                      'linear-gradient(115deg, transparent 48%, rgba(255,255,255,0.65) 50%, transparent 52%)',
                     opacity: (1 - bgTransProgress) * 0.85,
                   }}
                 />
@@ -674,12 +827,12 @@ export default function MvModeView({
               }}
             />
 
-            {/* Subtle top/bottom letterbox framing bars for crisp MV cinema silhouette */}
+            {/* Letterbox framing bars */}
             <div className="absolute inset-x-0 top-0 h-[5vh] bg-black/90 pointer-events-none" />
             <div className="absolute inset-x-0 bottom-0 h-[5vh] bg-black/90 pointer-events-none" />
           </div>
 
-          {/* LAYER 1.5 (AMBIENT DENSITY): Subtle flowing horizontal & vertical background dialogue layer */}
+          {/* LAYER 1.5 (AMBIENT DENSITY): Uniformly sampled flowing horizontal & vertical text layer */}
           <div className="absolute inset-0 z-20 overflow-hidden pointer-events-none">
             {plan.ambientTracks.map((track) => {
               const p = (t - track.startSec) / track.travelSec;
@@ -718,66 +871,8 @@ export default function MvModeView({
             })}
           </div>
 
-          {/* LAYER 2 (CHARACTER CUT-IN): Snappy beat-synced character framing (no soft fades) */}
-          {activeCut.character && (
-            <div
-              key={`${activeCut.id}-char`}
-              className="absolute inset-y-0 z-30 pointer-events-none flex items-end will-change-transform"
-              style={{
-                right: activeCut.character.side === 'right' ? 'clamp(12px, 5vw, 72px)' : undefined,
-                left: activeCut.character.side === 'left' ? 'clamp(12px, 5vw, 72px)' : undefined,
-                bottom: '5vh',
-                transform: getCharTransform(activeCut),
-              }}
-            >
-              <div className="relative">
-                {/* Graphic diagonal accent backdrop slab behind portrait */}
-                <div
-                  className="absolute -inset-2 -skew-x-6 opacity-85"
-                  style={{
-                    backgroundColor: activeCut.character.color,
-                    transform: `translate3d(${activeCut.character.side === 'right' ? 8 : -8}px, 8px, 0) skewX(-6deg)`,
-                  }}
-                />
-                <div
-                  className="relative aspect-[3/4] overflow-hidden border-2 border-white/80 bg-zinc-950 shadow-[0_24px_60px_rgba(0,0,0,0.85)]"
-                  style={{
-                    height: 'clamp(230px, 54vh, 490px)',
-                  }}
-                >
-                  {!failedImages[activeCut.character.avatarUrl] ? (
-                    <img
-                      src={activeCut.character.avatarUrl}
-                      alt={activeCut.character.displayName}
-                      referrerPolicy="no-referrer"
-                      onError={() =>
-                        setFailedImages((prev) => ({
-                          ...prev,
-                          [activeCut.character!.avatarUrl]: true,
-                        }))
-                      }
-                      className="w-full h-full object-cover object-top"
-                      style={{ filter: 'contrast(1.06) saturate(1.08)' }}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-zinc-900 text-white font-black text-xl tracking-widest">
-                      {activeCut.character.displayName}
-                    </div>
-                  )}
-                  <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
-                  <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between">
-                    <span className="text-xs font-black tracking-[0.22em] text-white/95 uppercase drop-shadow">
-                      {activeCut.character.displayName}
-                    </span>
-                    <span
-                      className="w-2.5 h-2.5 shrink-0"
-                      style={{ backgroundColor: activeCut.character.color }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* LAYER 2 (CHARACTER PRESET FRAMING): Left / Right / Center / Face Close-Up variations */}
+          {renderCharacterPreset(activeCut)}
 
           {/* LAYER 3 (KINETIC LYRICS): Bold slammed/slid/vertical cut-in typography */}
           {renderKineticLyric(activeCut)}
@@ -840,11 +935,11 @@ export default function MvModeView({
         </div>
       )}
 
-      {/* Test-preview controls only when explicitly non-minimal (hidden in ?mode=ending recording) */}
+      {/* Test-preview controls only when explicitly non-minimal (hidden in recording modes) */}
       {!minimalUI && (
         <div className="absolute top-4 right-4 z-50 flex items-center gap-2 font-sans">
           <span className="px-3 py-1.5 rounded-full bg-black/70 border border-white/20 text-xs font-mono tabular-nums text-white/90">
-            MV · {plan.bpm} BPM · {elapsedSec.toFixed(1)}s / {plan.totalDurationSec}s
+            MV · {plan.bpm} BPM · Beat {Math.min(plan.totalMainBeats, Math.floor(exactBeat) + 1)}/{plan.totalMainBeats} · {elapsedSec.toFixed(1)}s / {plan.totalDurationSec}s
           </span>
           <button
             type="button"

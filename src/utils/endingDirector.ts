@@ -511,7 +511,7 @@ export function buildEndingPlan(
 }
 
 // =============================================================================
-// MV MODE (BPM-Synced Lyric Video when ?mode=ending&tmp=XX is specified)
+// MV MODE (BPM-Synced Lyric Video when ?mode=ending&tmp=XX or ?mode=all&tmp=XX)
 // =============================================================================
 
 export type MvBgTransition =
@@ -526,12 +526,23 @@ export type MvImpactFx = 'flash' | 'zoom-punch' | 'shake' | 'flash-shake';
 
 export type MvLyricStyle = 'slant-slam' | 'fast-slide' | 'vertical-cutin';
 
+export type MvCharPreset =
+  | 'left'
+  | 'right'
+  | 'center'
+  | 'closeup-left'
+  | 'closeup-right'
+  | 'closeup-center';
+
 export interface MvBeatCut {
   id: string;
   index: number;
+  startBeat: number;
+  endBeat: number;
   startSec: number;
   endSec: number;
   beatCount: 1 | 2 | 4;
+  isFinaleCut: boolean;
   bgUrl: string;
   prevBgUrl: string | null;
   bgTransition: MvBgTransition;
@@ -544,8 +555,9 @@ export interface MvBeatCut {
     displayName: string;
     avatarUrl: string;
     color: string;
-    side: 'left' | 'right';
-    enterFrom: 'left' | 'right' | 'bottom';
+    preset: MvCharPreset;
+    enterFrom: 'left' | 'right' | 'bottom' | 'zoom';
+    closeupScale: number;
   } | null;
   lyric: {
     text: string;
@@ -563,6 +575,7 @@ export interface MvBeatCut {
 export interface MvPlan {
   bpm: number;
   beatSec: number;
+  totalMainBeats: number;
   totalDurationSec: number;
   creditsDurationSec: number;
   fadeOutDurationSec: number;
@@ -573,7 +586,15 @@ export interface MvPlan {
   preloadUrls: string[];
 }
 
-/** Extract a punchy 2–14 char lyric excerpt ideal for kinetic MV cut-ins */
+interface MvDialogueEntry {
+  index: number;
+  speaker: string;
+  text: string;
+  color: string;
+  sceneUrl: string | null;
+}
+
+/** Extract a punchy 2–15 char lyric excerpt ideal for kinetic MV cut-ins */
 function excerptMvLyric(rawText: string, rng: () => number, preferShortVertical: boolean): string {
   const cleaned = rawText
     .replace(/\r?\n+/g, ' ')
@@ -599,15 +620,113 @@ function excerptMvLyric(rawText: string, rng: () => number, preferShortVertical:
     return base.slice(0, len).replace(/[、,]+$/, '');
   }
 
-  const punchy = clauses.filter((c) => c.length >= 5 && c.length <= 14);
+  const punchy = clauses.filter((c) => c.length >= 5 && c.length <= 15);
   if (punchy.length > 0) {
     return punchy[Math.floor(rng() * punchy.length)];
   }
 
   const base = clauses[Math.floor(rng() * Math.max(1, clauses.length))] || cleaned;
-  if (base.length <= 14) return base;
-  const targetLen = 8 + Math.floor(rng() * 6); // 8..13 chars
+  if (base.length <= 15) return base;
+  const targetLen = 9 + Math.floor(rng() * 6); // 9..14 chars
   return base.slice(0, targetLen).replace(/[、,]+$/, '');
+}
+
+/**
+ * Score a dialogue line in the final act of the scenario to pick the most memorable
+ * closing punchline for the finale cut right before credits.
+ */
+function scoreFinaleDialogue(entry: MvDialogueEntry, totalCount: number): number {
+  const cleaned = entry.text
+    .replace(/\r?\n+/g, ' ')
+    .replace(/^[「『（(]+|[」』）)]+$/g, '')
+    .trim();
+  let score = 0;
+
+  // Favor expressive punctuation (exclamation, question, dramatic ellipsis)
+  if (/[！!]/.test(cleaned)) score += 3.2;
+  if (/[？?]/.test(cleaned)) score += 2.2;
+  if (/[…・]{2,}|……/.test(cleaned)) score += 1.6;
+
+  // Favor memorable mid-short length over tiny filler or overly verbose lines
+  if (cleaned.length >= 6 && cleaned.length <= 24) {
+    score += 2.5;
+  } else if (cleaned.length >= 4 && cleaned.length <= 36) {
+    score += 1.2;
+  } else if (cleaned.length <= 3) {
+    score -= 3.0;
+  }
+
+  // Penalize generic minimal backchannel responses
+  if (/^(うん|ああ|はい|そう|ええ|へえ|まあ|よし|おっ|あっ)[。！？!?…]*$/.test(cleaned)) {
+    score -= 4.0;
+  }
+
+  // Gentle bias toward the very end of the scenario
+  const relativePos = totalCount > 1 ? entry.index / (totalCount - 1) : 1;
+  score += relativePos * 2.0;
+
+  return score;
+}
+
+/**
+ * Pick an array of `cutCount` dialogue entries in chronological progression using
+ * uniform sampling across the whole scenario (preventing opening bias), while guaranteeing
+ * that the final cut features an impressive line from the ending/climax act.
+ */
+function sampleDialoguesForMv(
+  dialogueSource: MvDialogueEntry[],
+  cutCount: number
+): (MvDialogueEntry | null)[] {
+  if (cutCount <= 0) return [];
+  if (dialogueSource.length === 0) {
+    return Array.from({ length: cutCount }, () => null);
+  }
+  if (dialogueSource.length === 1) {
+    return Array.from({ length: cutCount }, () => dialogueSource[0]);
+  }
+
+  // 1. Identify the finale line from the last ~25% of dialogue lines (minimum last 3 lines)
+  const total = dialogueSource.length;
+  const finaleWindowSize = Math.max(2, Math.min(total, Math.max(3, Math.ceil(total * 0.25))));
+  const finaleWindowStart = Math.max(0, total - finaleWindowSize);
+
+  let bestFinaleIdx = total - 1;
+  let bestScore = -Infinity;
+  for (let i = finaleWindowStart; i < total; i++) {
+    const s = scoreFinaleDialogue(dialogueSource[i], total);
+    if (s >= bestScore) {
+      bestScore = s;
+      bestFinaleIdx = i;
+    }
+  }
+  const finaleEntry = dialogueSource[bestFinaleIdx];
+
+  if (cutCount === 1) {
+    return [finaleEntry];
+  }
+
+  // 2. Uniformly sample the remaining (cutCount - 1) cuts across [0 .. poolEnd] in strict story order
+  const bodyCount = cutCount - 1;
+  const poolEnd = Math.max(0, bestFinaleIdx - 1);
+  const sampled: MvDialogueEntry[] = [];
+
+  if (poolEnd === 0) {
+    for (let i = 0; i < bodyCount; i++) {
+      sampled.push(dialogueSource[0]);
+    }
+  } else {
+    for (let i = 0; i < bodyCount; i++) {
+      // Uniform spacing from index 0 up to poolEnd so opening, middle, and late acts are all covered
+      const ratio = bodyCount === 1 ? 0 : i / (bodyCount - 1);
+      const rawIdx = Math.round(ratio * poolEnd);
+      const clampedIdx = Math.max(0, Math.min(poolEnd, rawIdx));
+      sampled.push(dialogueSource[clampedIdx]);
+    }
+  }
+
+  // 3. Always lock the memorable finale line into the final cut before credits
+  sampled.push(finaleEntry);
+  return sampled;
 }
 
 /**
@@ -628,19 +747,21 @@ export function buildMvPlan(
       ? Math.max(10, Math.min(600, requestedDurationSec))
       : 45;
 
-  // Target credits to occupy the final 5–6 seconds, snapping the final cut to an exact beat boundary
+  // Target credits to occupy the final 5–6 seconds, snapping the final cut to an exact integer beat boundary
   const targetMainSec = Math.max(4, totalDurationSec - 5.5);
   let snappedMainBeats = Math.max(4, Math.round(targetMainSec / beatSec));
   let mainDurationSec = snappedMainBeats * beatSec;
 
-  // Keep credits comfortably within [4.5s, 6.2s] (or proportional for very short durations)
   const minCredits = Math.min(4.8, totalDurationSec * 0.32);
   const maxCredits = Math.min(6.2, totalDurationSec * 0.48);
   while (totalDurationSec - mainDurationSec < minCredits && snappedMainBeats > 4) {
     snappedMainBeats -= 1;
     mainDurationSec = snappedMainBeats * beatSec;
   }
-  while (totalDurationSec - mainDurationSec > maxCredits && (snappedMainBeats + 1) * beatSec < totalDurationSec - 3.5) {
+  while (
+    totalDurationSec - mainDurationSec > maxCredits &&
+    (snappedMainBeats + 1) * beatSec < totalDurationSec - 3.5
+  ) {
     snappedMainBeats += 1;
     mainDurationSec = snappedMainBeats * beatSec;
   }
@@ -648,23 +769,44 @@ export function buildMvPlan(
   const creditsDurationSec = Math.max(3.5, totalDurationSec - mainDurationSec);
   const fadeOutDurationSec = Math.min(1.25, creditsDurationSec * 0.26);
 
-  const rng = createSeededRng(`MV::${bpm}::${scenario.id}::${scenario.title}::${scenario.items.length}`);
+  const rng = createSeededRng(`MV2::${bpm}::${scenario.id}::${scenario.title}::${scenario.items.length}`);
 
-  // 1. Collect used backgrounds
+  // 1. Collect used backgrounds AND map each character dialogue line to its active scene URL
   const usedBgUrls: string[] = [];
   const pushUniqueBg = (url: string | null | undefined) => {
     if (!url) return;
     if (!usedBgUrls.includes(url)) usedBgUrls.push(url);
   };
-  let sawSceneChangeBeforeDialogue = false;
+
+  let activeSceneUrl: string | null = config.scenes?.['標準'] || null;
+  const dialogueSource: MvDialogueEntry[] = [];
+
   for (const item of scenario.items) {
     if (item.type === 'scene-change' && item.sceneName) {
-      if (usedBgUrls.length === 0) sawSceneChangeBeforeDialogue = true;
-      pushUniqueBg(resolveSceneUrl(item.sceneName, config, allConfigs));
-    } else if (item.type === 'dialogue' && !sawSceneChangeBeforeDialogue && usedBgUrls.length === 0) {
-      pushUniqueBg(config.scenes?.['標準']);
+      const resolvedUrl = resolveSceneUrl(item.sceneName, config, allConfigs);
+      if (resolvedUrl) {
+        activeSceneUrl = resolvedUrl;
+        pushUniqueBg(resolvedUrl);
+      }
+      continue;
+    }
+
+    if (item.type === 'dialogue') {
+      if (activeSceneUrl) pushUniqueBg(activeSceneUrl);
+      // Strictly exclude narration (no speaker)
+      if (!item.speaker || !item.speaker.trim()) continue;
+      if (!item.text || !item.text.trim()) continue;
+      const { charConfig } = resolveCharacterConfig(item.speaker, config, allConfigs);
+      dialogueSource.push({
+        index: dialogueSource.length,
+        speaker: item.speaker.trim(),
+        text: item.text.trim(),
+        color: charConfig?.color || '#facc15',
+        sceneUrl: activeSceneUrl,
+      });
     }
   }
+
   if (usedBgUrls.length === 0) {
     pushUniqueBg(config.scenes?.['標準']);
     if (usedBgUrls.length === 0 && config.scenes) {
@@ -672,7 +814,7 @@ export function buildMvPlan(
     }
   }
 
-  // 2. Collect deduplicated characters & cast
+  // 2. Collect deduplicated characters & cast names
   const castNames: string[] = [];
   const castSet = new Set<string>();
   const characterSprites: CharacterConfig[] = [];
@@ -708,21 +850,11 @@ export function buildMvPlan(
     }
   });
 
-  // 3. Collect character dialogue items (strictly exclude narration)
-  const dialogueSource: { speaker: string; text: string; color: string }[] = [];
-  for (const item of scenario.items) {
-    if (item.type !== 'dialogue') continue;
-    if (!item.speaker || !item.speaker.trim()) continue;
-    if (!item.text || !item.text.trim()) continue;
-    const { charConfig } = resolveCharacterConfig(item.speaker, config, allConfigs);
-    dialogueSource.push({
-      speaker: item.speaker.trim(),
-      text: item.text.trim(),
-      color: charConfig?.color || '#facc15',
-    });
-  }
+  // 3. Generate musical bar-aligned beat patterns (1/2/4-beat cuts for dynamic pacing)
+  //    Reserve the final 2 or 4 beats for a memorable closing "決めカット" before credits
+  const finaleBeatHold: 2 | 4 = snappedMainBeats >= 12 ? 4 : snappedMainBeats >= 6 ? 2 : 2;
+  const bodyBeatsTotal = Math.max(2, snappedMainBeats - finaleBeatHold);
 
-  // 4. Generate musical bar-aligned beat patterns (mix of 1-beat, 2-beat, 4-beat cuts for dynamic pacing)
   const barPatterns: (1 | 2 | 4)[][] = [
     [2, 2],
     [1, 1, 2],
@@ -734,17 +866,14 @@ export function buildMvPlan(
   ];
 
   const cutBeatsList: (1 | 2 | 4)[] = [];
-  let beatsRemaining = snappedMainBeats;
+  let beatsRemaining = bodyBeatsTotal;
   let patternCursor = 0;
 
   while (beatsRemaining > 0) {
-    // Open with a confident 2-beat or 4-beat establishing cut, then alternate punchy rhythms
-    let pattern: (1 | 2 | 4)[];
-    if (patternCursor === 0) {
-      pattern = [2, 2];
-    } else {
-      pattern = barPatterns[Math.floor(rng() * barPatterns.length)];
-    }
+    const pattern: (1 | 2 | 4)[] =
+      patternCursor === 0
+        ? [2, 2]
+        : barPatterns[Math.floor(rng() * barPatterns.length)];
     patternCursor++;
 
     for (const b of pattern) {
@@ -762,6 +891,17 @@ export function buildMvPlan(
     }
   }
 
+  // Append the reserved finale beat hold as the final cut right before credits
+  if (snappedMainBeats > bodyBeatsTotal) {
+    cutBeatsList.push(finaleBeatHold);
+  }
+
+  const totalMainBeats = cutBeatsList.reduce((acc, b) => acc + b, 0);
+  mainDurationSec = totalMainBeats * beatSec;
+
+  // 4. Uniformly sample dialogues across the ENTIRE scenario + lock finale line on the last cut
+  const sampledDialogues = sampleDialoguesForMv(dialogueSource, cutBeatsList.length);
+
   const transitions: MvBgTransition[] = [
     'hard-cut',
     'diagonal-left',
@@ -772,22 +912,39 @@ export function buildMvPlan(
   ];
   const impactModes: MvImpactFx[] = ['flash', 'zoom-punch', 'shake', 'flash-shake'];
   const lyricStyles: MvLyricStyle[] = ['slant-slam', 'fast-slide', 'vertical-cutin'];
+  const charPresets: MvCharPreset[] = [
+    'left',
+    'right',
+    'center',
+    'closeup-left',
+    'closeup-right',
+    'closeup-center',
+  ];
 
   const cuts: MvBeatCut[] = [];
   let cursorBeat = 0;
   let prevBgUrl: string | null = null;
   let prevCharIdx = -1;
+  let prevCharPreset: MvCharPreset | null = null;
 
   cutBeatsList.forEach((beatCount, idx) => {
-    const startSec = cursorBeat * beatSec;
-    const endSec = (cursorBeat + beatCount) * beatSec;
-    cursorBeat += beatCount;
+    const isFinaleCut = idx === cutBeatsList.length - 1;
+    const startBeat = cursorBeat;
+    const endBeat = cursorBeat + beatCount;
+    const startSec = startBeat * beatSec;
+    const endSec = endBeat * beatSec;
+    cursorBeat = endBeat;
 
-    // Pick background (cycle cleanly so consecutive cuts switch scenes when >= 2 backgrounds exist)
-    const bgUrl = usedBgUrls.length > 0 ? usedBgUrls[idx % usedBgUrls.length] : '';
+    const dlgItem = sampledDialogues[idx] || null;
 
-    // Pick character (prefer matching dialogue speaker if they have a portrait, else cycle)
-    const dlgItem = dialogueSource.length > 0 ? dialogueSource[idx % dialogueSource.length] : null;
+    // Choose background: prefer the dialogue's chronological scene, rotating if consecutive scenes are identical and >= 2 scenes exist
+    let bgUrl = dlgItem?.sceneUrl || (usedBgUrls.length > 0 ? usedBgUrls[idx % usedBgUrls.length] : '');
+    if (usedBgUrls.length > 1 && bgUrl === prevBgUrl && !isFinaleCut) {
+      const currentBgIdx = usedBgUrls.indexOf(bgUrl);
+      bgUrl = usedBgUrls[(currentBgIdx + 1 + (idx % (usedBgUrls.length - 1))) % usedBgUrls.length];
+    }
+
+    // Choose character: prefer matching dialogue speaker if they have a portrait, else cycle
     let selectedChar: CharacterConfig | null = null;
     if (dlgItem) {
       const resolved = resolveCharacterConfig(dlgItem.speaker, config, allConfigs).charConfig;
@@ -801,55 +958,103 @@ export function buildMvPlan(
       prevCharIdx = nextCharIdx;
     }
 
-    const side: 'left' | 'right' = idx % 2 === 0 ? 'right' : 'left';
-    const enterOptions: ('left' | 'right' | 'bottom')[] = [side, 'bottom'];
-    const enterFrom = enterOptions[Math.floor(rng() * enterOptions.length)];
+    // Choose varied character framing preset (left / right / center / face close-ups) without back-to-back repeats
+    let charPreset: MvCharPreset;
+    if (isFinaleCut) {
+      // Dramatic face close-up centered for the closing signature cut
+      charPreset = 'closeup-center';
+    } else {
+      const candidates = charPresets.filter((p) => p !== prevCharPreset);
+      charPreset = candidates[Math.floor(rng() * candidates.length)];
+    }
+    prevCharPreset = charPreset;
 
-    // Choose lyric style & position (keep lyric balanced opposite the character for clean readability)
-    const style = lyricStyles[idx % lyricStyles.length];
+    const isCloseup = charPreset.startsWith('closeup-');
+    const closeupScale = isFinaleCut
+      ? 1.52
+      : isCloseup
+        ? Number((1.38 + rng() * 0.16).toFixed(2))
+        : 1.0;
+
+    let enterFrom: 'left' | 'right' | 'bottom' | 'zoom';
+    if (isCloseup) {
+      enterFrom = rng() < 0.65 || isFinaleCut ? 'zoom' : charPreset === 'closeup-left' ? 'left' : charPreset === 'closeup-right' ? 'right' : 'bottom';
+    } else if (charPreset === 'left') {
+      enterFrom = rng() < 0.65 ? 'left' : 'bottom';
+    } else if (charPreset === 'right') {
+      enterFrom = rng() < 0.65 ? 'right' : 'bottom';
+    } else {
+      enterFrom = rng() < 0.55 ? 'bottom' : 'zoom';
+    }
+
+    // Choose lyric style & coordinate position harmoniously with the character's framing preset
+    const style: MvLyricStyle = isFinaleCut
+      ? 'slant-slam'
+      : lyricStyles[(idx + Math.floor(rng() * 2)) % lyricStyles.length];
+
     const lyricText = dlgItem
       ? excerptMvLyric(dlgItem.text, rng, style === 'vertical-cutin')
       : '';
 
-    const anchorX: 'left' | 'center' | 'right' =
-      style === 'slant-slam'
-        ? rng() < 0.55
-          ? 'center'
-          : side === 'right'
-            ? 'left'
-            : 'right'
-        : side === 'right'
-          ? 'left'
-          : 'right';
+    let anchorX: 'left' | 'center' | 'right' = 'center';
+    let anchorY: 'top' | 'center' | 'bottom' = 'center';
+    let verticalSide: 'left' | 'right' = 'left';
+    let slideDir: 1 | -1 = 1;
 
-    const anchorYOptions: ('top' | 'center' | 'bottom')[] = ['top', 'center', 'center', 'bottom'];
-    const anchorY = anchorYOptions[Math.floor(rng() * anchorYOptions.length)];
+    if (isFinaleCut) {
+      anchorX = 'center';
+      anchorY = 'bottom';
+      verticalSide = 'right';
+      slideDir = 1;
+    } else if (charPreset === 'left' || charPreset === 'closeup-left') {
+      anchorX = style === 'slant-slam' && rng() < 0.35 ? 'center' : 'right';
+      anchorY = rng() < 0.45 ? 'center' : rng() < 0.72 ? 'top' : 'bottom';
+      verticalSide = 'right';
+      slideDir = -1;
+    } else if (charPreset === 'right' || charPreset === 'closeup-right') {
+      anchorX = style === 'slant-slam' && rng() < 0.35 ? 'center' : 'left';
+      anchorY = rng() < 0.45 ? 'center' : rng() < 0.72 ? 'top' : 'bottom';
+      verticalSide = 'left';
+      slideDir = 1;
+    } else {
+      // 'center' or 'closeup-center': keep face clear by placing lyric lower, upper, or bold vertical edge
+      anchorX = 'center';
+      anchorY = rng() < 0.62 ? 'bottom' : 'top';
+      verticalSide = idx % 2 === 0 ? 'left' : 'right';
+      slideDir = idx % 2 === 0 ? 1 : -1;
+    }
 
-    // First cut gets crisp flash; subsequent cuts mix diagonal masks, slides, and hard cuts
     const bgTransition: MvBgTransition =
       idx === 0
         ? 'hard-cut'
-        : beatCount === 1
-          ? rng() < 0.6
-            ? 'hard-cut'
-            : transitions[1 + Math.floor(rng() * (transitions.length - 1))]
-          : transitions[Math.floor(rng() * transitions.length)];
+        : isFinaleCut
+          ? 'hard-cut'
+          : beatCount === 1
+            ? rng() < 0.6
+              ? 'hard-cut'
+              : transitions[1 + Math.floor(rng() * (transitions.length - 1))]
+            : transitions[Math.floor(rng() * transitions.length)];
 
     const impactFx: MvImpactFx =
       idx === 0
         ? 'flash'
-        : beatCount === 1
-          ? rng() < 0.5
-            ? 'flash-shake'
-            : 'flash'
-          : impactModes[Math.floor(rng() * impactModes.length)];
+        : isFinaleCut
+          ? 'flash-shake'
+          : beatCount === 1
+            ? rng() < 0.5
+              ? 'flash-shake'
+              : 'flash'
+            : impactModes[Math.floor(rng() * impactModes.length)];
 
     cuts.push({
       id: `mv-cut-${idx}`,
       index: idx,
+      startBeat,
+      endBeat,
       startSec,
       endSec,
       beatCount,
+      isFinaleCut,
       bgUrl,
       prevBgUrl,
       bgTransition,
@@ -863,8 +1068,9 @@ export function buildMvPlan(
             displayName: selectedChar.displayName,
             avatarUrl: selectedChar.avatarUrl,
             color: selectedChar.color,
-            side,
+            preset: charPreset,
             enterFrom,
+            closeupScale,
           }
         : null,
       lyric: lyricText && dlgItem
@@ -873,11 +1079,17 @@ export function buildMvPlan(
             speaker: dlgItem.speaker,
             style,
             accentColor: dlgItem.color,
-            tiltDeg: style === 'slant-slam' ? (rng() < 0.5 ? -5 : 4) : 0,
+            tiltDeg: isFinaleCut
+              ? -2
+              : style === 'slant-slam'
+                ? rng() < 0.5
+                  ? -5
+                  : 4
+                : 0,
             anchorX,
             anchorY,
-            slideDir: side === 'right' ? 1 : -1,
-            verticalSide: side === 'right' ? 'left' : 'right',
+            slideDir,
+            verticalSide,
           }
         : null,
     });
@@ -885,7 +1097,7 @@ export function buildMvPlan(
     prevBgUrl = bgUrl;
   });
 
-  // 5. Ambient subtle flowing background text layer (horizontal + vertical-rl) for rich MV density
+  // 5. Ambient subtle flowing background text layer (uniformly sampled across the whole scenario)
   const ambientTracks: EndingDialogueTrack[] = [];
   if (dialogueSource.length > 0) {
     const ambientCount = Math.min(30, Math.max(12, Math.round(mainDurationSec / 1.5)));
@@ -893,13 +1105,18 @@ export function buildMvPlan(
     const vLanes = [8, 22, 38, 54, 70, 86, 15, 62];
 
     for (let i = 0; i < ambientCount; i++) {
-      const src = dialogueSource[i % dialogueSource.length];
+      // Uniform index across the full dialogue array
+      const uniformRatio = ambientCount > 1 ? i / (ambientCount - 1) : 0;
+      const srcIdx = Math.min(
+        dialogueSource.length - 1,
+        Math.round(uniformRatio * (dialogueSource.length - 1))
+      );
+      const src = dialogueSource[srcIdx];
       const text = excerptDialogueText(src.text, rng);
       if (!text) continue;
 
       const orientation: EndingTextOrientation = i % 2 === 0 ? 'horizontal' : 'vertical';
       const sizeTier: EndingFontSizeTier = i % 3 === 0 ? 'lg' : i % 3 === 1 ? 'md' : 'sm';
-      // Faster tempo than calm Ending mode to match MV energy
       const travelSec = Math.max(4.5, (6.5 + rng() * 5.0) * Math.min(1.2, 120 / bpm));
       const opacity = Number((0.16 + rng() * 0.18).toFixed(2));
       const lanePercent =
@@ -909,7 +1126,7 @@ export function buildMvPlan(
 
       const spanStart = -2.0;
       const spanEnd = Math.max(1, mainDurationSec - 2.0);
-      const startSec = spanStart + (i / Math.max(1, ambientCount - 1)) * (spanEnd - spanStart);
+      const startSec = spanStart + uniformRatio * (spanEnd - spanStart);
 
       ambientTracks.push({
         id: `mv-ambient-${i}`,
@@ -935,6 +1152,7 @@ export function buildMvPlan(
   return {
     bpm,
     beatSec,
+    totalMainBeats,
     totalDurationSec,
     creditsDurationSec,
     fadeOutDurationSec,
@@ -945,3 +1163,4 @@ export function buildMvPlan(
     preloadUrls: Array.from(preloadSet),
   };
 }
+
