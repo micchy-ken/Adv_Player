@@ -95,13 +95,20 @@ function easeInOutCubic(t: number): number {
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
-/** Compute clip-path or transform for the incoming background layer on beat transitions */
+/** Compute clip-path, opacity, or transform for the incoming background layer on beat transitions */
 function getBgTransitionStyle(
   transition: MvBgTransition,
   progress01: number
-): { clipPath?: string; transformOffset: string } {
+): { clipPath?: string; transformOffset: string; opacity?: number } {
   if (transition === 'hard-cut' || progress01 >= 0.999) {
-    return { transformOffset: 'translate3d(0, 0, 0)' };
+    return { transformOffset: 'translate3d(0, 0, 0)', opacity: 1 };
+  }
+
+  if (transition === 'crossfade') {
+    return {
+      transformOffset: 'translate3d(0, 0, 0)',
+      opacity: easeInOutCubic(progress01),
+    };
   }
 
   const e = cubicBezierSnapOut(progress01);
@@ -353,13 +360,20 @@ export default function MvModeView({
   const cutDur = activeCut ? Math.max(0.05, activeCut.beatCount * plan.beatSec) : 1;
   const cutProgress = activeCut ? clamp01(beatWithinCut / Math.max(1, activeCut.beatCount)) : 0;
 
-  // Per-beat absolute phase (0..1 inside current beat) for rhythmic micro-kick
+  // Per-beat absolute phase (0..1 inside current beat)
   const beatPhase = exactBeat - Math.floor(exactBeat);
   const beatLocalT = beatPhase * plan.beatSec;
   const beatKick = beatLocalT < 0.11 ? (1 - beatLocalT / 0.11) * (1 - beatLocalT / 0.11) : 0;
 
-  // Soften beat kick during calm Full-Version phases (Intro & Interlude)
-  const isCalmPhase = activeCut?.phase === 'intro' || activeCut?.phase === 'interlude';
+  // Soft smooth musical breathing pulse synced to every beat (used for subtle light & lyric micro-zoom in calm 16–60s MV)
+  const softBeatAttack = clamp01(beatPhase / 0.08);
+  const softBeatDecay = Math.pow(1 - beatPhase, 2.1);
+  const softBeatPulse = softBeatAttack * softBeatDecay;
+
+  const isShortCalmMv = !plan.isFullVersion && activeCut?.phase === 'short';
+  // Decouple camera/character bounce during calm phases AND calm 16–60s Short MV
+  const isCalmPhase =
+    activeCut?.phase === 'intro' || activeCut?.phase === 'interlude' || isShortCalmMv;
   const effectiveBeatKick = isCalmPhase ? 0 : beatKick;
 
   // Camera impact FX on beat cuts (camera shake + zoom punch)
@@ -383,7 +397,7 @@ export default function MvModeView({
     }
   }
 
-  // Crisp 0.08s white flash on cut start
+  // Crisp 0.08s white flash on cut start (only for Full-Version kinetic cuts)
   let flashOpacity = 0;
   if (
     activeCut &&
@@ -393,22 +407,25 @@ export default function MvModeView({
     flashOpacity = (1 - localT / 0.085) * (activeCut.isFinaleCut ? 0.9 : 0.82);
   }
 
-  // Final beat snap-to-black flash-out (exact beat boundary: totalMainBeats)
+  // Final beat snap-to-black / gentle dissolve into Credits (exact beat boundary: totalMainBeats)
   const creditsLocalT = Math.max(0, t - plan.mainDurationSec);
   const endingFlashOpacity =
-    inCreditsPhase && creditsLocalT < 0.14
+    inCreditsPhase && plan.isFullVersion && creditsLocalT < 0.14
       ? (1 - creditsLocalT / 0.14) * 0.92
       : 0;
 
-  // Credits opacity: appear cleanly right after flash-out, hold, fade to pure black at duration
+  // Credits opacity: appear cleanly right after transition, hold, fade to pure black at duration
   const creditsFadeOutStart = Math.max(
     plan.mainDurationSec + 0.6,
     plan.totalDurationSec - plan.fadeOutDurationSec
   );
   let creditsOpacity = 0;
   if (inCreditsPhase && t < plan.totalDurationSec) {
-    if (creditsLocalT < 0.22) {
-      creditsOpacity = cubicBezierSnapOut(creditsLocalT / 0.22);
+    const enterCreditsDur = plan.isFullVersion ? 0.22 : 0.65;
+    if (creditsLocalT < enterCreditsDur) {
+      creditsOpacity = plan.isFullVersion
+        ? cubicBezierSnapOut(creditsLocalT / enterCreditsDur)
+        : easeInOutCubic(creditsLocalT / enterCreditsDur);
     } else if (t < creditsFadeOutStart) {
       creditsOpacity = 1;
     } else {
@@ -417,12 +434,17 @@ export default function MvModeView({
     }
   }
 
-  // Background wipe / slide progress (snappy 0.16s transition, zero soft fade)
-  const bgTransDur = Math.min(0.16, cutDur * 0.55);
+  // Background transition progress: silky 0.55s crossfade / 0.42s slide for Short MV, snappy 0.16s for Full MV
+  const bgTransDur =
+    activeCut?.bgTransition === 'crossfade'
+      ? Math.min(0.58, cutDur * 0.35)
+      : isShortCalmMv
+        ? Math.min(0.42, cutDur * 0.28)
+        : Math.min(0.16, cutDur * 0.55);
   const bgTransProgress = clamp01(localT / Math.max(0.04, bgTransDur));
   const bgTransStyle = activeCut
     ? getBgTransitionStyle(activeCut.bgTransition, bgTransProgress)
-    : { transformOffset: 'translate3d(0, 0, 0)' };
+    : { transformOffset: 'translate3d(0, 0, 0)', opacity: 1 };
 
   const showPrevBg = Boolean(
     activeCut &&
@@ -433,15 +455,19 @@ export default function MvModeView({
 
   // Dynamic subtle background drift within each cut
   const bgMotionScale = activeCut
-    ? activeCut.isFinaleCut
-      ? lerp(1.08, 1.18, cutProgress)
-      : isCalmPhase
-        ? activeCut.zoomDir === 1
-          ? lerp(1.04, 1.1, cutProgress)
-          : lerp(1.1, 1.04, cutProgress)
-        : activeCut.zoomDir === 1
-          ? lerp(1.06, 1.13, cutProgress)
-          : lerp(1.13, 1.06, cutProgress)
+    ? isShortCalmMv
+      ? activeCut.zoomDir === 1
+        ? lerp(1.03, 1.09, cutProgress)
+        : lerp(1.09, 1.03, cutProgress)
+      : activeCut.isFinaleCut
+        ? lerp(1.08, 1.18, cutProgress)
+        : isCalmPhase
+          ? activeCut.zoomDir === 1
+            ? lerp(1.04, 1.1, cutProgress)
+            : lerp(1.1, 1.04, cutProgress)
+          : activeCut.zoomDir === 1
+            ? lerp(1.06, 1.13, cutProgress)
+            : lerp(1.13, 1.06, cutProgress)
     : 1.08;
   const bgMotionX = activeCut
     ? lerp(-activeCut.panDirX * 0.4, activeCut.panDirX * 0.4, cutProgress)
@@ -449,6 +475,10 @@ export default function MvModeView({
   const bgMotionY = activeCut
     ? lerp(-activeCut.panDirY * 0.4, activeCut.panDirY * 0.4, cutProgress)
     : 0;
+
+  // Subtle beat-synced background brightness modulation for Short MV (keeps musical groove without busy cuts)
+  const shortBeatBrightnessBoost = isShortCalmMv ? softBeatPulse * 0.06 : 0;
+  const shortBeatGlowOpacity = isShortCalmMv ? 0.025 + softBeatPulse * 0.095 : 0;
 
   // Full-Version Intro Title overlay (smooth continuous fade across intro cuts)
   const renderIntroTitle = (cut: MvBeatCut) => {
@@ -523,10 +553,9 @@ export default function MvModeView({
     const char = cut.character;
     if (!char) return null;
 
-    const isCutCalm = cut.phase === 'intro' || cut.phase === 'interlude';
+    const isShortCalmCut = cut.phase === 'short';
+    const isCutCalm = cut.phase === 'intro' || cut.phase === 'interlude' || isShortCalmCut;
     const isInterludeCut = cut.phase === 'interlude';
-    const enterDur = isCutCalm ? 0.42 : 0.12;
-    const enterP = cubicBezierSnapOut(clamp01(localT / enterDur));
     const isSilhouette = char.preset === 'silhouette';
     const isWide = char.preset === 'wide';
     const isCloseup = char.preset.startsWith('closeup-');
@@ -534,41 +563,76 @@ export default function MvModeView({
     const isLeft = char.preset === 'left' || char.preset === 'closeup-left';
     const isRight = char.preset === 'right' || char.preset === 'closeup-right' || isSilhouette;
 
+    // 16–60s Short MV: 0.5s smooth fade-in + slow gentle horizontal slide/zoom + 0.38s lingering fade-out
+    const fadeInDur = isShortCalmCut ? Math.min(0.52, cutDur * 0.25) : isCutCalm ? 0.42 : 0.12;
+    const fadeOutDur = isShortCalmCut ? Math.min(0.4, cutDur * 0.2) : 0;
+    const enterP = isShortCalmCut
+      ? easeInOutCubic(clamp01(localT / Math.max(0.12, fadeInDur)))
+      : cubicBezierSnapOut(clamp01(localT / fadeInDur));
+    const exitFade =
+      fadeOutDur > 0 && localT > cutDur - fadeOutDur
+        ? easeInOutCubic(clamp01((cutDur - localT) / fadeOutDur))
+        : 1;
+    const charOpacity = isShortCalmCut
+      ? clamp01(enterP * exitFade)
+      : isCutCalm
+        ? clamp01(enterP * 1.15)
+        : 1;
+
     let enterX = 0;
     let enterY = 0;
     let enterScale = 1;
 
-    if (char.enterFrom === 'left') {
+    if (isShortCalmCut) {
+      // Silky gentle entrance float instead of abrupt punch-in
+      if (char.enterFrom === 'left') {
+        enterX = lerp(-24, 0, enterP);
+      } else if (char.enterFrom === 'right') {
+        enterX = lerp(24, 0, enterP);
+      } else {
+        enterY = lerp(16, 0, enterP);
+      }
+    } else if (char.enterFrom === 'left') {
       enterX = lerp(-140, 0, enterP);
     } else if (char.enterFrom === 'right') {
       enterX = lerp(140, 0, enterP);
     } else if (char.enterFrom === 'bottom') {
       enterY = lerp(isCutCalm ? 44 : 120, 0, enterP);
     } else {
-      // 'zoom' punch entrance for dramatic center & close-up cuts
+      // 'zoom' punch entrance for dramatic Full-Version center & close-up cuts
       enterScale = lerp(1.24, 1.0, enterP);
     }
 
-    const driftX = isLeft
-      ? lerp(0, 12, cutProgress)
-      : isRight
-        ? lerp(0, isSilhouette ? -8 : -12, cutProgress)
-        : 0;
-    const containerScale = enterScale + effectiveBeatKick * 0.015;
+    const driftX = isShortCalmCut
+      ? isLeft
+        ? lerp(0, 20, cutProgress)
+        : isRight
+          ? lerp(0, -20, cutProgress)
+          : lerp(-10, 10, cutProgress)
+      : isLeft
+        ? lerp(0, 12, cutProgress)
+        : isRight
+          ? lerp(0, isSilhouette ? -8 : -12, cutProgress)
+          : 0;
+    const containerScale = isShortCalmCut
+      ? lerp(0.99, 1.028, cutProgress)
+      : enterScale + effectiveBeatKick * 0.015;
 
-    // Inner portrait image scale: dramatic face close-up zooms into upper face (50% 18%)
-    const imgScale = isCloseup
-      ? lerp(char.closeupScale, char.closeupScale + (cut.isFinaleCut ? 0.1 : 0.05), cutProgress)
-      : lerp(1.0, isCutCalm ? 1.025 : 1.04, cutProgress);
+    // Inner portrait image scale: gentle lingering zoom in Short MV; dramatic close-up in Full MV
+    const imgScale = isShortCalmCut
+      ? lerp(char.closeupScale, char.closeupScale + 0.045, cutProgress)
+      : isCloseup
+        ? lerp(char.closeupScale, char.closeupScale + (cut.isFinaleCut ? 0.1 : 0.05), cutProgress)
+        : lerp(1.0, isCutCalm ? 1.025 : 1.04, cutProgress);
 
     // Positioning container per preset
     const wrapperStyle: React.CSSProperties = isCenter
       ? {
           left: '50%',
           bottom: isCloseup ? '6vh' : '5vh',
-          transform: `translate3d(calc(-50% + ${enterX}px), ${enterY}px, 0) scale(${containerScale})`,
+          transform: `translate3d(calc(-50% + ${enterX + driftX}px), ${enterY}px, 0) scale(${containerScale})`,
           transformOrigin: 'center bottom',
-          opacity: isCutCalm ? clamp01(enterP * 1.15) : 1,
+          opacity: charOpacity,
         }
       : {
           left: isLeft ? 'clamp(14px, 4.5vw, 72px)' : undefined,
@@ -580,7 +644,7 @@ export default function MvModeView({
           bottom: isCloseup ? '6vh' : '5vh',
           transform: `translate3d(${enterX + driftX}px, ${enterY}px, 0) scale(${containerScale})`,
           transformOrigin: isLeft ? 'left bottom' : 'right bottom',
-          opacity: isCutCalm ? clamp01(enterP * 1.15) : 1,
+          opacity: charOpacity,
         };
 
     // Frame silhouette varies by preset so every cut has distinct layout energy
@@ -631,7 +695,7 @@ export default function MvModeView({
       };
     }
 
-    const isSoftFrame = isWide || isInterludeCut;
+    const isSoftFrame = isWide || isInterludeCut || isShortCalmCut;
 
     return (
       <div
@@ -723,22 +787,42 @@ export default function MvModeView({
     );
   };
 
-  // Lyric cut-in motion — 3 distinct requested animation styles + Pattern B hero scale & finale boost
+  // Lyric cut-in motion — 3 distinct styles + beat-synced smooth switching & micro-zoom in calm 16–60s Short MV
   const renderKineticLyric = (cut: MvBeatCut) => {
     if (!cut.lyric) return null;
+
+    const isShortCalmCut = cut.phase === 'short';
+    const hasMidSwitch = Boolean(isShortCalmCut && cut.secondaryLyric && cut.beatCount === 8);
+    const halfCutDur = cutDur * 0.5;
+    const useSecondary = hasMidSwitch && localT >= halfCutDur;
+    const activeLyric = useSecondary && cut.secondaryLyric ? cut.secondaryLyric : cut.lyric;
+    const segLocalT = hasMidSwitch ? (useSecondary ? localT - halfCutDur : localT) : localT;
+    const segDur = hasMidSwitch ? halfCutDur : cutDur;
+
     const { text, style, accentColor, tiltDeg, anchorX, anchorY, slideDir, verticalSide } =
-      cut.lyric;
+      activeLyric;
     const isBgHero = cut.composition === 'bg-lyric';
 
+    // Subtle beat-synced micro-zoom & graceful fade-in/out for calm 16–60s Short MV
+    const calmBeatZoom = isShortCalmCut ? 1 + softBeatPulse * 0.024 : 1;
+    const calmLyricFadeIn = isShortCalmCut ? easeInOutCubic(clamp01(segLocalT / 0.28)) : 1;
+    const calmLyricFadeOut =
+      isShortCalmCut && segLocalT > segDur - 0.26
+        ? easeInOutCubic(clamp01((segDur - segLocalT) / 0.26))
+        : 1;
+    const calmLyricOpacity = isShortCalmCut ? clamp01(calmLyricFadeIn * calmLyricFadeOut) : 1;
+
     if (style === 'vertical-cutin') {
-      const p = cubicBezierSnapOut(clamp01(localT / 0.12));
-      const scale = lerp(1.55, 1.0, p);
-      const slideY = lerp(-36, 0, p);
+      const p = isShortCalmCut
+        ? easeInOutCubic(clamp01(segLocalT / 0.3))
+        : cubicBezierSnapOut(clamp01(segLocalT / 0.12));
+      const scale = (isShortCalmCut ? lerp(1.06, 1.0, p) : lerp(1.55, 1.0, p)) * calmBeatZoom;
+      const slideY = lerp(isShortCalmCut ? -16 : -36, 0, p);
       const isLeft = verticalSide === 'left';
 
       return (
         <div
-          key={`${cut.id}-lyric`}
+          key={`${cut.id}-lyric-${useSecondary ? 'b' : 'a'}`}
           className="absolute top-1/2 z-40 pointer-events-none flex items-center gap-4 will-change-transform"
           style={
             isBgHero
@@ -746,14 +830,14 @@ export default function MvModeView({
                   left: '50%',
                   transform: `translate3d(-50%, calc(-50% + ${slideY}px), 0) scale(${scale})`,
                   transformOrigin: 'center center',
-                  opacity: localT < 0.015 ? 0.85 : 1,
+                  opacity: isShortCalmCut ? calmLyricOpacity : segLocalT < 0.015 ? 0.85 : 1,
                 }
               : {
                   left: isLeft ? 'clamp(28px, 7.5vw, 116px)' : undefined,
                   right: !isLeft ? 'clamp(28px, 7.5vw, 116px)' : undefined,
                   transform: `translate3d(0, calc(-50% + ${slideY}px), 0) scale(${scale})`,
                   transformOrigin: 'center center',
-                  opacity: localT < 0.015 ? 0.85 : 1,
+                  opacity: isShortCalmCut ? calmLyricOpacity : segLocalT < 0.015 ? 0.85 : 1,
                 }
           }
         >
@@ -803,8 +887,10 @@ export default function MvModeView({
     }
 
     if (style === 'fast-slide') {
-      const p = cubicBezierSnapOut(clamp01(localT / 0.15));
-      const offsetVw = lerp(slideDir * -68, 0, p);
+      const p = isShortCalmCut
+        ? easeInOutCubic(clamp01(segLocalT / 0.32))
+        : cubicBezierSnapOut(clamp01(segLocalT / 0.15));
+      const offsetVw = lerp(slideDir * (isShortCalmCut ? -10 : -68), 0, p);
       const topPos = isBgHero
         ? '50%'
         : anchorY === 'top'
@@ -837,11 +923,12 @@ export default function MvModeView({
 
       return (
         <div
-          key={`${cut.id}-lyric`}
+          key={`${cut.id}-lyric-${useSecondary ? 'b' : 'a'}`}
           className={`absolute z-40 pointer-events-none flex flex-col max-w-[88vw] will-change-transform ${alignClass}`}
           style={{
             top: topPos,
-            transform: `${anchorX === 'center' ? 'translateX(-50%) ' : ''}translate3d(${offsetVw}vw, -50%, 0)`,
+            opacity: calmLyricOpacity,
+            transform: `${anchorX === 'center' ? 'translateX(-50%) ' : ''}translate3d(${offsetVw}vw, -50%, 0) scale(${calmBeatZoom})`,
           }}
         >
           <div className="relative inline-block px-5 py-2 max-w-[86vw]">
@@ -868,9 +955,14 @@ export default function MvModeView({
       );
     }
 
-    // Slant & Slam: scale(1.8) -> scale(1.0) in 0.12s and dead-stop
-    const p = cubicBezierSnapOut(clamp01(localT / 0.12));
-    const scale = lerp(cut.isFinaleCut || isBgHero ? 1.9 : 1.8, 1.0, p);
+    // Slant & Slam (Full MV: snappy scale(1.8)->1.0; Calm Short MV: graceful scale(1.08)->1.0 + subtle beat zoom)
+    const p = isShortCalmCut
+      ? easeInOutCubic(clamp01(segLocalT / 0.3))
+      : cubicBezierSnapOut(clamp01(segLocalT / 0.12));
+    const scale =
+      (isShortCalmCut
+        ? lerp(1.08, 1.0, p)
+        : lerp(cut.isFinaleCut || isBgHero ? 1.9 : 1.8, 1.0, p)) * calmBeatZoom;
     const topPos = cut.isFinaleCut
       ? cut.character
         ? '75%'
@@ -908,11 +1000,12 @@ export default function MvModeView({
 
     return (
       <div
-        key={`${cut.id}-lyric`}
+        key={`${cut.id}-lyric-${useSecondary ? 'b' : 'a'}`}
         className="absolute z-40 pointer-events-none max-w-[90vw] text-center will-change-transform"
         style={{
           top: topPos,
           left: leftPos,
+          opacity: calmLyricOpacity,
           transform: `translate3d(-50%, -50%, 0) rotate(${tiltDeg}deg) scale(${scale})`,
           transformOrigin: 'center center',
         }}
@@ -924,7 +1017,7 @@ export default function MvModeView({
               style={{ borderColor: accentColor }}
             />
           )}
-          {localT < 0.12 && (
+          {!isShortCalmCut && segLocalT < 0.12 && (
             <span
               aria-hidden="true"
               className={`absolute inset-0 flex items-center justify-center select-none pointer-events-none px-5 py-2 ${slamWrapClass}`}
@@ -1032,6 +1125,7 @@ export default function MvModeView({
               style={{
                 clipPath: bgTransStyle.clipPath,
                 transform: bgTransStyle.transformOffset,
+                opacity: bgTransStyle.opacity ?? 1,
               }}
             >
               <div
@@ -1052,8 +1146,15 @@ export default function MvModeView({
                     }
                     className="w-full h-full object-cover"
                     style={{
-                      filter:
-                        activeCut.phase === 'intro'
+                      filter: isShortCalmMv
+                        ? `contrast(1.06) saturate(1.08) brightness(${(
+                            (activeCut.composition === 'bg-only'
+                              ? 0.88
+                              : activeCut.composition === 'bg-lyric'
+                                ? 0.82
+                                : 0.76) + shortBeatBrightnessBoost
+                          ).toFixed(3)})`
+                        : activeCut.phase === 'intro'
                           ? 'contrast(1.06) saturate(1.06) brightness(0.76)'
                           : activeCut.phase === 'interlude'
                             ? 'contrast(1.04) saturate(0.95) brightness(0.78)'
@@ -1087,15 +1188,33 @@ export default function MvModeView({
             <div
               className="absolute inset-0 pointer-events-none"
               style={{
-                backgroundColor: isCalmPhase
-                  ? 'rgba(0,0,0,0.34)'
-                  : activeCut.composition === 'bg-lyric'
-                    ? 'rgba(0,0,0,0.3)'
-                    : activeCut.composition === 'char-only'
-                      ? 'rgba(0,0,0,0.28)'
-                      : 'rgba(0,0,0,0.38)',
+                backgroundColor:
+                  activeCut.composition === 'bg-only'
+                    ? 'rgba(0,0,0,0.18)'
+                    : isCalmPhase
+                      ? 'rgba(0,0,0,0.3)'
+                      : activeCut.composition === 'bg-lyric'
+                        ? 'rgba(0,0,0,0.3)'
+                        : activeCut.composition === 'char-only'
+                          ? 'rgba(0,0,0,0.28)'
+                          : 'rgba(0,0,0,0.38)',
               }}
             />
+
+            {/* Subtle beat-synced ambient light pulse on background for calm 16–60s MV */}
+            {isShortCalmMv && shortBeatGlowOpacity > 0.004 && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 pointer-events-none"
+                style={{
+                  background:
+                    'radial-gradient(ellipse at 50% 44%, rgba(255,248,232,0.58) 0%, rgba(255,240,210,0.18) 46%, transparent 78%)',
+                  opacity: shortBeatGlowOpacity,
+                  mixBlendMode: 'screen',
+                }}
+              />
+            )}
+
             <div
               className="absolute inset-0 pointer-events-none"
               style={{
@@ -1109,16 +1228,20 @@ export default function MvModeView({
             <div className="absolute inset-x-0 bottom-0 h-[5vh] bg-black/90 pointer-events-none" />
           </div>
 
-          {/* LAYER 1.5 (AMBIENT DENSITY): Elevated poetic cool-down during Interlude, quiet in Intro */}
+          {/* LAYER 1.5 (AMBIENT DENSITY): Elevated poetic cool-down during Interlude, calm breath in bg-only */}
           <div
             className="absolute inset-0 z-20 overflow-hidden pointer-events-none"
             style={{
               opacity:
                 activeCut.phase === 'intro'
                   ? 0.2
-                  : activeCut.composition === 'char-only'
-                    ? 0.45
-                    : 1,
+                  : activeCut.composition === 'bg-only'
+                    ? 0.85
+                    : activeCut.composition === 'char-only'
+                      ? 0.45
+                      : isShortCalmMv
+                        ? 0.55
+                        : 1,
             }}
           >
             {plan.ambientTracks.map((track) => {

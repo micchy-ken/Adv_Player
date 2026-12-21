@@ -619,6 +619,7 @@ export function buildEndingPlan(
 
 export type MvBgTransition =
   | 'hard-cut'
+  | 'crossfade'
   | 'diagonal-left'
   | 'diagonal-right'
   | 'slide-left'
@@ -658,9 +659,22 @@ export type MvPhase =
 export type MvCutComposition =
   | 'char-lyric'
   | 'bg-lyric'
+  | 'bg-only'
   | 'char-only'
   | 'intro-title'
   | 'interlude';
+
+export interface MvLyricOverlay {
+  text: string;
+  speaker: string;
+  style: MvLyricStyle;
+  accentColor: string;
+  tiltDeg: number;
+  anchorX: 'left' | 'center' | 'right';
+  anchorY: 'top' | 'center' | 'bottom';
+  slideDir: 1 | -1;
+  verticalSide: 'left' | 'right';
+}
 
 export interface MvBeatCut {
   id: string;
@@ -693,17 +707,9 @@ export interface MvBeatCut {
     enterFrom: 'left' | 'right' | 'bottom' | 'zoom';
     closeupScale: number;
   } | null;
-  lyric: {
-    text: string;
-    speaker: string;
-    style: MvLyricStyle;
-    accentColor: string;
-    tiltDeg: number;
-    anchorX: 'left' | 'center' | 'right';
-    anchorY: 'top' | 'center' | 'bottom';
-    slideDir: 1 | -1;
-    verticalSide: 'left' | 'right';
-  } | null;
+  lyric: MvLyricOverlay | null;
+  /** Optional second phrase switched smoothly on the midpoint beat of an 8-beat calm Short MV cut */
+  secondaryLyric?: MvLyricOverlay | null;
 }
 
 export interface MvPlan {
@@ -1090,30 +1096,33 @@ export function buildMvPlan(
   // Target credits window: 6–8s for Full Version (prefer 7.0s), 5–6s for Short Version (prefer 5.5s)
   const targetCredits = isFullVersion ? 7.0 : 5.5;
   const targetMainSec = Math.max(4, totalDurationSec - targetCredits);
-  let snappedMainBeats = Math.max(isFullVersion ? 16 : 4, Math.round(targetMainSec / beatSec));
+  let snappedMainBeats = isFullVersion
+    ? Math.max(16, Math.round(targetMainSec / beatSec))
+    : Math.max(8, Math.round(targetMainSec / (beatSec * 4)) * 4);
   let mainDurationSec = snappedMainBeats * beatSec;
 
-  const minCredits = isFullVersion ? 6.0 : Math.min(4.8, totalDurationSec * 0.32);
-  const maxCredits = isFullVersion ? 8.0 : Math.min(6.2, totalDurationSec * 0.48);
-  while (totalDurationSec - mainDurationSec < minCredits && snappedMainBeats > 4) {
-    snappedMainBeats -= 1;
+  const beatStepUnit = isFullVersion ? 1 : 4;
+  const minCredits = isFullVersion ? 6.0 : Math.min(4.2, totalDurationSec * 0.28);
+  const maxCredits = isFullVersion ? 8.0 : Math.min(6.8, totalDurationSec * 0.46);
+  while (totalDurationSec - mainDurationSec < minCredits && snappedMainBeats > beatStepUnit * 2) {
+    snappedMainBeats -= beatStepUnit;
     mainDurationSec = snappedMainBeats * beatSec;
   }
   while (
     totalDurationSec - mainDurationSec > maxCredits &&
-    (snappedMainBeats + 1) * beatSec < totalDurationSec - (isFullVersion ? 5.8 : 3.5)
+    (snappedMainBeats + beatStepUnit) * beatSec < totalDurationSec - (isFullVersion ? 5.8 : 3.4)
   ) {
-    snappedMainBeats += 1;
+    snappedMainBeats += beatStepUnit;
     mainDurationSec = snappedMainBeats * beatSec;
   }
 
   const creditsDurationSec = Math.max(3.5, totalDurationSec - mainDurationSec);
   const fadeOutDurationSec = isFullVersion
     ? Math.min(1.8, creditsDurationSec * 0.28)
-    : Math.min(1.25, creditsDurationSec * 0.26);
+    : Math.min(1.35, creditsDurationSec * 0.28);
 
   const rng = createSeededRng(
-    `MV3::${isFullVersion ? 'FULL' : 'SHORT'}::${bpm}::${scenario.id}::${scenario.title}::${scenario.items.length}`
+    `MV4::${isFullVersion ? 'FULL' : 'SHORT_CALM'}::${bpm}::${scenario.id}::${scenario.title}::${scenario.items.length}`
   );
 
   // 1. Collect used backgrounds AND map each character dialogue line to its active scene URL
@@ -1206,6 +1215,7 @@ export function buildMvPlan(
     composition: MvCutComposition;
     isFinaleCut: boolean;
     phrase: MvPhraseCandidate | null;
+    secondaryPhrase?: MvPhraseCandidate | null;
     chronoRatio: number;
   }
 
@@ -1377,44 +1387,43 @@ export function buildMvPlan(
     }
   } else {
     // -------------------------------------------------------------------------
-    // SHORT-VERSION MV STRUCTURE (duration <= 60s — preserved as tuned)
+    // SHORT-VERSION LINGERING MV STRUCTURE (16s–60s)
+    // - Strictly 4-beat to 8-beat (~2–4s) calm cuts — zero 1-beat/2-beat hopping
+    // - 40–50% characterless cuts ('bg-lyric' + 'bg-only') for visual breathing room
+    // - Alternating pacing prevents consecutive character face hopping
+    // - 8-beat lyric cuts can switch text smoothly on beat 4 while character stays serene
     // -------------------------------------------------------------------------
-    const finaleBeatHold: 2 | 4 = snappedMainBeats >= 12 ? 4 : snappedMainBeats >= 6 ? 2 : 2;
-    const bodyBeatsTotal = Math.max(2, snappedMainBeats - finaleBeatHold);
+    const fourBeatSec = 4 * beatSec;
+    const eightBeatSec = 8 * beatSec;
+    const finaleBeatHold: 4 | 8 =
+      snappedMainBeats >= 16 && eightBeatSec <= 4.4 ? 8 : 4;
+    const bodyBeatsTotal = Math.max(4, snappedMainBeats - finaleBeatHold);
 
-    const barPatterns: (1 | 2 | 4)[][] = [
-      [2, 2],
-      [1, 1, 2],
-      [2, 1, 1],
-      [4],
-      [1, 2, 1],
-      [2, 2],
-      [1, 1, 1, 1],
-    ];
+    // Choose 4-beat vs 8-beat probability so every cut lands naturally around 2.0s–4.0s
+    const eightBeatProb =
+      fourBeatSec >= 2.65
+        ? 0.12 // Slow BPM (<= ~90): 4 beats is already ~2.7–3.5s
+        : eightBeatSec <= 3.6
+          ? 0.72 // Fast BPM (>= ~133): 8 beats lands right around ~2.4–3.6s
+          : 0.45; // Mid BPM (~91–132): balanced mix of 4-beat (~2s) & 8-beat (~4s)
 
-    const cutBeatsList: (1 | 2 | 4)[] = [];
+    const cutBeatsList: (4 | 8)[] = [];
     let beatsRemaining = bodyBeatsTotal;
-    let patternCursor = 0;
-
     while (beatsRemaining > 0) {
-      const pattern: (1 | 2 | 4)[] =
-        patternCursor === 0
-          ? [2, 2]
-          : barPatterns[Math.floor(rng() * barPatterns.length)];
-      patternCursor++;
-
-      for (const b of pattern) {
-        if (beatsRemaining <= 0) break;
-        if (b <= beatsRemaining) {
-          cutBeatsList.push(b);
-          beatsRemaining -= b;
-        } else if (beatsRemaining >= 2) {
-          cutBeatsList.push(2);
-          beatsRemaining -= 2;
+      if (beatsRemaining >= 8 && (beatsRemaining === 8 ? rng() < 0.5 : rng() < eightBeatProb)) {
+        cutBeatsList.push(8);
+        beatsRemaining -= 8;
+      } else if (beatsRemaining >= 4) {
+        cutBeatsList.push(4);
+        beatsRemaining -= 4;
+      } else {
+        // Absorb any sub-4 beat remainder cleanly into the last bar
+        if (cutBeatsList.length > 0 && cutBeatsList[cutBeatsList.length - 1] === 4) {
+          cutBeatsList[cutBeatsList.length - 1] = 8;
         } else {
-          cutBeatsList.push(1);
-          beatsRemaining -= 1;
+          cutBeatsList.push(4);
         }
+        beatsRemaining = 0;
       }
     }
 
@@ -1422,60 +1431,91 @@ export function buildMvPlan(
       cutBeatsList.push(finaleBeatHold);
     }
 
-    let charLyricStreak = 0;
+    // Schedule compositions with 45–50% characterless breather cuts ('bg-lyric' & 'bg-only')
+    // and strictly avoid back-to-back character cuts so faces never pop back-to-back
     const compositions: MvCutComposition[] = [];
+    let bgOnlyCount = 0;
+    let charOnlyCount = 0;
 
     for (let idx = 0; idx < cutBeatsList.length; idx++) {
-      const isFirst = idx === 0;
       const isLast = idx === cutBeatsList.length - 1;
+      const isFirst = idx === 0;
       let comp: MvCutComposition;
 
       if (!hasChars) {
-        comp = 'bg-lyric';
+        comp = isLast || isFirst ? 'bg-lyric' : idx % 3 === 1 ? 'bg-only' : 'bg-lyric';
       } else if (isLast) {
-        comp = 'char-lyric';
+        // Closing memorable punchline cut
+        const prevHadChar =
+          idx > 0 && (compositions[idx - 1] === 'char-lyric' || compositions[idx - 1] === 'char-only');
+        comp = prevHadChar && cutBeatsList.length >= 4 && rng() < 0.35 ? 'bg-lyric' : 'char-lyric';
       } else if (isFirst) {
-        comp = rng() < 0.72 ? 'char-lyric' : 'bg-lyric';
+        // Open calmly with atmospheric scenery + phrase so the MV breathes from beat 1
+        comp = 'bg-lyric';
       } else {
         const prev = compositions[idx - 1];
-        if (prev === 'char-only') {
-          comp = rng() < 0.7 ? 'char-lyric' : 'bg-lyric';
-        } else if (prev === 'bg-lyric') {
-          comp = rng() < 0.74 ? 'char-lyric' : 'char-only';
-        } else if (charLyricStreak >= 3) {
-          comp = rng() < 0.56 ? 'bg-lyric' : 'char-only';
+        const prevHadChar = prev === 'char-lyric' || prev === 'char-only';
+        if (prevHadChar) {
+          // Always follow a character cut with a characterless breather cut (~45–50% total no-char)
+          const wantPureBg = bgOnlyCount * 2.4 < idx && rng() < 0.38;
+          comp = wantPureBg ? 'bg-only' : 'bg-lyric';
         } else {
-          const roll = rng();
-          comp = roll < 0.56 ? 'char-lyric' : roll < 0.8 ? 'bg-lyric' : 'char-only';
+          // After a characterless cut, bring in a calm character cut (mix char-lyric & char-only)
+          const wantCharOnly = charOnlyCount * 3.2 < idx && prev === 'bg-lyric' && rng() < 0.36;
+          comp = wantCharOnly ? 'char-only' : 'char-lyric';
         }
       }
 
-      charLyricStreak = comp === 'char-lyric' ? charLyricStreak + 1 : 0;
+      if (comp === 'bg-only') bgOnlyCount++;
+      if (comp === 'char-only') charOnlyCount++;
       compositions.push(comp);
     }
 
-    const lyricCutIndices: number[] = [];
+    // Collect every lyric slot (8-beat non-finale lyric cuts get a 2nd phrase at beat 4 for rhythmic text pacing)
+    const lyricSlotRefs: { cutIdx: number; slot: 'primary' | 'secondary' }[] = [];
     compositions.forEach((c, idx) => {
-      if (c !== 'char-only') lyricCutIndices.push(idx);
+      if (c === 'char-lyric' || c === 'bg-lyric') {
+        lyricSlotRefs.push({ cutIdx: idx, slot: 'primary' });
+        const isLast = idx === cutBeatsList.length - 1;
+        if (!isLast && cutBeatsList[idx] === 8) {
+          lyricSlotRefs.push({ cutIdx: idx, slot: 'secondary' });
+        }
+      }
     });
-    mvPhrasePool = buildMvPhrasePool(dialogueSource, lyricCutIndices.length);
+
+    mvPhrasePool = buildMvPhrasePool(dialogueSource, lyricSlotRefs.length);
     const sampledLyricPhrases = samplePhrasesForShortMv(
       mvPhrasePool,
-      lyricCutIndices.length,
+      lyricSlotRefs.length,
       dialogueSource.length
     );
-    const phraseByCutIndex = new Map<number, MvPhraseCandidate | null>();
-    lyricCutIndices.forEach((cutIdx, slotIdx) => {
-      phraseByCutIndex.set(cutIdx, sampledLyricPhrases[slotIdx] || null);
+
+    const primaryPhraseByCut = new Map<number, MvPhraseCandidate | null>();
+    const secondaryPhraseByCut = new Map<number, MvPhraseCandidate | null>();
+    lyricSlotRefs.forEach((ref, slotIdx) => {
+      const candidate = sampledLyricPhrases[slotIdx] || null;
+      if (ref.slot === 'primary') {
+        primaryPhraseByCut.set(ref.cutIdx, candidate);
+      } else {
+        const primary = primaryPhraseByCut.get(ref.cutIdx);
+        // Only attach secondary phrase when it is genuinely distinct from the primary phrase
+        secondaryPhraseByCut.set(
+          ref.cutIdx,
+          candidate && primary && candidate.text !== primary.text ? candidate : null
+        );
+      }
     });
 
     cutBeatsList.forEach((beatCount, idx) => {
+      const comp = compositions[idx];
+      const hasLyric = comp === 'char-lyric' || comp === 'bg-lyric';
       plannedSlots.push({
         beatCount,
         phase: 'short',
-        composition: compositions[idx],
+        composition: comp,
         isFinaleCut: idx === cutBeatsList.length - 1,
-        phrase: compositions[idx] !== 'char-only' ? phraseByCutIndex.get(idx) || null : null,
+        phrase: hasLyric ? primaryPhraseByCut.get(idx) || null : null,
+        secondaryPhrase: hasLyric ? secondaryPhraseByCut.get(idx) || null : null,
         chronoRatio: cutBeatsList.length > 1 ? idx / (cutBeatsList.length - 1) : 1,
       });
     });
@@ -1516,6 +1556,8 @@ export function buildMvPlan(
     'center',
   ];
 
+  const shortCalmPresets: MvCharPreset[] = ['left', 'right', 'center', 'wide'];
+
   const workTitle = scenario.title?.trim() || config.name || '';
   const workSubtitle =
     config.name && scenario.title && config.name !== scenario.title ? config.name : undefined;
@@ -1525,9 +1567,12 @@ export function buildMvPlan(
   let prevBgUrl: string | null = null;
   let prevCharIdx = -1;
   let prevCharPreset: MvCharPreset | null = null;
+  let prevShownCharKey: string | null = null;
+  let prevCutHadChar = false;
 
   plannedSlots.forEach((slot, idx) => {
     const { beatCount, phase, composition, isFinaleCut, chronoRatio } = slot;
+    const isShortCalm = phase === 'short';
     const isIntro = phase === 'intro';
     const isVerse = phase === 'verse';
     const isChorus = phase === 'chorus';
@@ -1582,16 +1627,56 @@ export function buildMvPlan(
       if (dlgSpeaker && !isIntro) {
         const resolved = resolveCharacterConfig(dlgSpeaker, config, allConfigs).charConfig;
         if (resolved?.avatarUrl) {
-          selectedChar = resolved;
+          // In Short MV, avoid repeating the exact same character back-to-back when other cast members exist
+          if (
+            isShortCalm &&
+            !isFinaleCut &&
+            characterSprites.length > 1 &&
+            resolved.key === prevShownCharKey
+          ) {
+            const altIdx = characterSprites.findIndex((c) => c.key !== prevShownCharKey);
+            if (altIdx >= 0) {
+              const nextCharIdx = (prevCharIdx + 1) % characterSprites.length;
+              const candidate = characterSprites[nextCharIdx];
+              selectedChar =
+                candidate.key !== prevShownCharKey ? candidate : characterSprites[altIdx];
+              prevCharIdx = characterSprites.indexOf(selectedChar);
+            } else {
+              selectedChar = resolved;
+            }
+          } else {
+            selectedChar = resolved;
+          }
         }
       }
       if (!selectedChar && characterSprites.length > 0) {
-        const nextCharIdx = (prevCharIdx + 1) % characterSprites.length;
+        let nextCharIdx = (prevCharIdx + 1) % characterSprites.length;
+        if (
+          isShortCalm &&
+          characterSprites.length > 1 &&
+          characterSprites[nextCharIdx].key === prevShownCharKey
+        ) {
+          nextCharIdx = (nextCharIdx + 1) % characterSprites.length;
+        }
         selectedChar = characterSprites[nextCharIdx];
         prevCharIdx = nextCharIdx;
       }
 
-      if (isFinaleCut) {
+      const sameCharAsPrevCut = Boolean(
+        selectedChar && prevCutHadChar && selectedChar.key === prevShownCharKey
+      );
+
+      if (isShortCalm) {
+        // Calm, deliberate framing for 16–60s lingering MV; never jump the same character across positions
+        if (sameCharAsPrevCut && prevCharPreset) {
+          charPreset = prevCharPreset;
+        } else if (isFinaleCut) {
+          charPreset = 'center';
+        } else {
+          const candidates = shortCalmPresets.filter((p) => p !== prevCharPreset);
+          charPreset = candidates[Math.floor(rng() * candidates.length)] || 'center';
+        }
+      } else if (isFinaleCut) {
         charPreset = 'closeup-center';
       } else if (isIntro) {
         charPreset = rng() < 0.65 ? 'silhouette' : 'wide';
@@ -1620,15 +1705,29 @@ export function buildMvPlan(
         charPreset = candidates[Math.floor(rng() * candidates.length)];
       }
       prevCharPreset = charPreset;
+      if (selectedChar) {
+        prevShownCharKey = selectedChar.key;
+      }
 
       const isCloseup = charPreset.startsWith('closeup-');
-      closeupScale = isFinaleCut
-        ? 1.54
-        : isCloseup
-          ? Number((isChorus ? 1.42 + rng() * 0.16 : 1.38 + rng() * 0.14).toFixed(2))
-          : 1.0;
+      closeupScale = isShortCalm
+        ? isCloseup
+          ? 1.22
+          : 1.0
+        : isFinaleCut
+          ? 1.54
+          : isCloseup
+            ? Number((isChorus ? 1.42 + rng() * 0.16 : 1.38 + rng() * 0.14).toFixed(2))
+            : 1.0;
 
-      if (isIntro || isInterlude) {
+      if (isShortCalm) {
+        enterFrom =
+          charPreset === 'left'
+            ? 'left'
+            : charPreset === 'right'
+              ? 'right'
+              : 'bottom';
+      } else if (isIntro || isInterlude) {
         enterFrom = 'bottom';
       } else if (isCloseup) {
         enterFrom =
@@ -1647,62 +1746,114 @@ export function buildMvPlan(
         enterFrom = rng() < 0.55 ? 'bottom' : 'zoom';
       }
     }
+    prevCutHadChar = Boolean(showChar && selectedChar);
 
     // Lyric text (complete natural sentence/phrase — never truncated mid-word)
     const lyricText = showLyric && activePhrase ? activePhrase.text : '';
 
     // Lyric style & placement (use vertical-cutin only for crisp <= 13 char phrases)
-    const rawStyle: MvLyricStyle = isFinaleCut
-      ? 'slant-slam'
-      : isVerse
-        ? rng() < 0.45
-          ? 'fast-slide'
-          : rng() < 0.8
-            ? 'vertical-cutin'
-            : 'slant-slam'
-        : lyricStyles[(idx + Math.floor(rng() * 2)) % lyricStyles.length];
-    const style: MvLyricStyle =
-      rawStyle === 'vertical-cutin' && lyricText.length > 13
-        ? rng() < 0.5
-          ? 'slant-slam'
-          : 'fast-slide'
-        : rawStyle;
+    const buildLyricOverlay = (
+      phraseItem: MvPhraseCandidate | null | undefined,
+      isSecondary: boolean
+    ): MvLyricOverlay | null => {
+      if (!showLyric || !phraseItem || !phraseItem.text) return null;
+      const text = phraseItem.text;
+      const rawStyle: MvLyricStyle = isFinaleCut
+        ? 'slant-slam'
+        : isShortCalm
+          ? isSecondary
+            ? text.length <= 12
+              ? 'vertical-cutin'
+              : 'fast-slide'
+            : rng() < 0.45
+              ? 'fast-slide'
+              : rng() < 0.8
+                ? 'vertical-cutin'
+                : 'slant-slam'
+          : isVerse
+            ? rng() < 0.45
+              ? 'fast-slide'
+              : rng() < 0.8
+                ? 'vertical-cutin'
+                : 'slant-slam'
+            : lyricStyles[(idx + Math.floor(rng() * 2)) % lyricStyles.length];
+      const style: MvLyricStyle =
+        rawStyle === 'vertical-cutin' && text.length > 13
+          ? rng() < 0.5
+            ? 'slant-slam'
+            : 'fast-slide'
+          : rawStyle;
 
-    let anchorX: 'left' | 'center' | 'right' = 'center';
-    let anchorY: 'top' | 'center' | 'bottom' = 'center';
-    let verticalSide: 'left' | 'right' = 'left';
-    let slideDir: 1 | -1 = 1;
+      let anchorX: 'left' | 'center' | 'right' = 'center';
+      let anchorY: 'top' | 'center' | 'bottom' = 'center';
+      let verticalSide: 'left' | 'right' = 'left';
+      let slideDir: 1 | -1 = 1;
 
-    if (isFinaleCut) {
-      anchorX = 'center';
-      anchorY = showChar ? 'bottom' : 'center';
-      verticalSide = 'right';
-      slideDir = 1;
-    } else if (composition === 'bg-lyric') {
-      anchorX = 'center';
-      anchorY = 'center';
-      verticalSide = idx % 2 === 0 ? 'left' : 'right';
-      slideDir = idx % 2 === 0 ? 1 : -1;
-    } else if (charPreset === 'left' || charPreset === 'closeup-left') {
-      anchorX = style === 'slant-slam' && rng() < 0.35 ? 'center' : 'right';
-      anchorY = rng() < 0.45 ? 'center' : rng() < 0.72 ? 'top' : 'bottom';
-      verticalSide = 'right';
-      slideDir = -1;
-    } else if (charPreset === 'right' || charPreset === 'closeup-right') {
-      anchorX = style === 'slant-slam' && rng() < 0.35 ? 'center' : 'left';
-      anchorY = rng() < 0.45 ? 'center' : rng() < 0.72 ? 'top' : 'bottom';
-      verticalSide = 'left';
-      slideDir = 1;
-    } else {
-      anchorX = 'center';
-      anchorY = rng() < 0.62 ? 'bottom' : 'top';
-      verticalSide = idx % 2 === 0 ? 'left' : 'right';
-      slideDir = idx % 2 === 0 ? 1 : -1;
-    }
+      if (isFinaleCut) {
+        anchorX = 'center';
+        anchorY = showChar ? 'bottom' : 'center';
+        verticalSide = 'right';
+        slideDir = 1;
+      } else if (composition === 'bg-lyric') {
+        anchorX = 'center';
+        anchorY = 'center';
+        verticalSide = (idx + (isSecondary ? 1 : 0)) % 2 === 0 ? 'left' : 'right';
+        slideDir = (idx + (isSecondary ? 1 : 0)) % 2 === 0 ? 1 : -1;
+      } else if (charPreset === 'left' || charPreset === 'closeup-left') {
+        anchorX = style === 'slant-slam' && !isShortCalm && rng() < 0.35 ? 'center' : 'right';
+        anchorY = isShortCalm ? 'center' : rng() < 0.45 ? 'center' : rng() < 0.72 ? 'top' : 'bottom';
+        verticalSide = 'right';
+        slideDir = -1;
+      } else if (charPreset === 'right' || charPreset === 'closeup-right') {
+        anchorX = style === 'slant-slam' && !isShortCalm && rng() < 0.35 ? 'center' : 'left';
+        anchorY = isShortCalm ? 'center' : rng() < 0.45 ? 'center' : rng() < 0.72 ? 'top' : 'bottom';
+        verticalSide = 'left';
+        slideDir = 1;
+      } else {
+        anchorX = 'center';
+        anchorY = isShortCalm ? 'bottom' : rng() < 0.62 ? 'bottom' : 'top';
+        verticalSide = (idx + (isSecondary ? 1 : 0)) % 2 === 0 ? 'left' : 'right';
+        slideDir = (idx + (isSecondary ? 1 : 0)) % 2 === 0 ? 1 : -1;
+      }
+
+      return {
+        text,
+        speaker: phraseItem.speaker,
+        style,
+        accentColor: phraseItem.color || dlgColor,
+        tiltDeg: isShortCalm
+          ? 0
+          : isFinaleCut
+            ? -2
+            : style === 'slant-slam'
+              ? rng() < 0.5
+                ? -5
+                : 4
+              : 0,
+        anchorX,
+        anchorY,
+        slideDir,
+        verticalSide,
+      };
+    };
+
+    const primaryLyric = lyricText ? buildLyricOverlay(activePhrase, false) : null;
+    const secondaryLyric =
+      isShortCalm && slot.secondaryPhrase ? buildLyricOverlay(slot.secondaryPhrase, true) : null;
 
     // Background transition tailored to phase energy
     let bgTransition: MvBgTransition;
-    if (idx === 0 || isFinaleCut) {
+    if (isShortCalm) {
+      // Smooth atmospheric crossfades (with occasional gentle slide) for calm 16–60s MV
+      bgTransition =
+        idx === 0
+          ? 'hard-cut'
+          : rng() < 0.78
+            ? 'crossfade'
+            : rng() < 0.5
+              ? 'slide-left'
+              : 'slide-right';
+    } else if (idx === 0 || isFinaleCut) {
       bgTransition = 'hard-cut';
     } else if (isIntro || isInterlude) {
       bgTransition = 'hard-cut';
@@ -1712,17 +1863,14 @@ export function buildMvPlan(
       // High-energy diagonal masks, slides, and hard cuts in the Chorus
       bgTransition = transitions[Math.floor(rng() * transitions.length)];
     } else {
-      bgTransition =
-        beatCount === 1
-          ? rng() < 0.6
-            ? 'hard-cut'
-            : transitions[1 + Math.floor(rng() * (transitions.length - 1))]
-          : transitions[Math.floor(rng() * transitions.length)];
+      bgTransition = transitions[Math.floor(rng() * transitions.length)];
     }
 
-    // Impact FX tailored to phase energy
+    // Impact FX tailored to phase energy (zero jarring strobe/shake in calm 16–60s Short MV)
     let impactFx: MvImpactFx;
-    if (isFinaleCut) {
+    if (isShortCalm) {
+      impactFx = 'none';
+    } else if (isFinaleCut) {
       impactFx = 'flash-shake';
     } else if (isIntro || isInterlude) {
       impactFx = 'none';
@@ -1735,12 +1883,7 @@ export function buildMvPlan(
     } else if (idx === 0) {
       impactFx = 'flash';
     } else {
-      impactFx =
-        beatCount === 1
-          ? rng() < 0.5
-            ? 'flash-shake'
-            : 'flash'
-          : impactModes[Math.floor(rng() * impactModes.length)];
+      impactFx = impactModes[Math.floor(rng() * impactModes.length)];
     }
 
     cuts.push({
@@ -1760,8 +1903,8 @@ export function buildMvPlan(
       bgTransition,
       impactFx,
       zoomDir: idx % 2 === 0 ? 1 : -1,
-      panDirX: (rng() - 0.5) * (isIntro || isInterlude ? 2.6 : 4.0),
-      panDirY: (rng() - 0.5) * (isIntro || isInterlude ? 1.6 : 2.5),
+      panDirX: (rng() - 0.5) * (isShortCalm || isIntro || isInterlude ? 2.4 : 4.0),
+      panDirY: (rng() - 0.5) * (isShortCalm || isIntro || isInterlude ? 1.4 : 2.5),
       character:
         showChar && selectedChar
           ? {
@@ -1774,26 +1917,8 @@ export function buildMvPlan(
               closeupScale,
             }
           : null,
-      lyric:
-        showLyric && lyricText && activePhrase
-          ? {
-              text: lyricText,
-              speaker: activePhrase.speaker,
-              style,
-              accentColor: dlgColor,
-              tiltDeg: isFinaleCut
-                ? -2
-                : style === 'slant-slam'
-                  ? rng() < 0.5
-                    ? -5
-                    : 4
-                  : 0,
-              anchorX,
-              anchorY,
-              slideDir,
-              verticalSide,
-            }
-          : null,
+      lyric: primaryLyric,
+      secondaryLyric,
     });
 
     prevBgUrl = bgUrl;
