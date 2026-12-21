@@ -1,17 +1,80 @@
 /**
- * Image Optimizer Utility
- * 原本の高解像度画像を維持しつつ、ゲーム再生用やブラウザ表示用に
- * 軽量化（リサイズ & WebP/JPEG圧縮）されたBlob URLやDataURLを生成・キャッシュします。
+ * Image Optimizer & Shared Preload Cache Utility
+ * 原本の高解像度画像を維持しつつ、ゲーム再生・シネマ・EG・MVモード間で
+ * 軽量化（リサイズ & WebP圧縮）Blob URL とデコード済み Image インスタンスを共有保持します。
  */
-
-const optimizedImageCache = new Map<string, string>();
-const optimizingPromises = new Map<string, Promise<string>>();
 
 export interface OptimizeOptions {
   maxWidth?: number;
   maxHeight?: number;
   quality?: number;
   format?: 'image/webp' | 'image/jpeg';
+}
+
+/** Shared canonical presets so Cinema, EG, and MV modes hit the exact same cache entries */
+export const SCENE_OPTIMIZE_OPTIONS: Readonly<OptimizeOptions> = {
+  maxWidth: 1920,
+  maxHeight: 1920,
+  quality: 0.92,
+};
+
+export const CHARACTER_OPTIMIZE_OPTIONS: Readonly<OptimizeOptions> = {
+  maxWidth: 1024,
+  maxHeight: 1365,
+  quality: 0.92,
+};
+
+export const ITEM_OPTIMIZE_OPTIONS: Readonly<OptimizeOptions> = {
+  maxWidth: 512,
+  maxHeight: 512,
+  quality: 0.85,
+};
+
+const optimizedImageCache = new Map<string, string>();
+const optimizingPromises = new Map<string, Promise<string>>();
+
+// Retain strong references to decoded HTMLImageElement instances so the browser
+// does not evict decoded bitmaps between rapid MV / EG / Cinema cuts.
+const MAX_DECODED_CACHE_ENTRIES = 240;
+const decodedImageCache = new Map<string, HTMLImageElement>();
+const decodingPromises = new Map<string, Promise<void>>();
+
+function buildCacheKey(srcUrl: string, options: OptimizeOptions = {}): string {
+  const {
+    maxWidth = 640,
+    maxHeight = 960,
+    quality = 0.82,
+    format = 'image/webp',
+  } = options;
+  return `${srcUrl}_${maxWidth}x${maxHeight}_q${quality}_${format}`;
+}
+
+function retainDecodedImage(url: string, img: HTMLImageElement) {
+  if (decodedImageCache.has(url)) {
+    decodedImageCache.delete(url);
+  }
+  decodedImageCache.set(url, img);
+  while (decodedImageCache.size > MAX_DECODED_CACHE_ENTRIES) {
+    const oldestKey = decodedImageCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    decodedImageCache.delete(oldestKey);
+  }
+}
+
+/**
+ * Synchronous lookup for an already-optimized Blob URL.
+ * Returns null if not yet cached.
+ */
+export function getCachedOptimizedImageUrl(
+  srcUrl: string,
+  options: OptimizeOptions = {}
+): string | null {
+  if (!srcUrl) return null;
+  if (srcUrl.startsWith('data:image/svg+xml') || srcUrl.startsWith('blob:')) {
+    return srcUrl;
+  }
+  const cacheKey = buildCacheKey(srcUrl, options);
+  return optimizedImageCache.get(cacheKey) ?? null;
 }
 
 /**
@@ -22,8 +85,8 @@ export async function getOptimizedImageUrl(
   options: OptimizeOptions = {}
 ): Promise<string> {
   if (!srcUrl) return srcUrl;
-  
-  // Data URL (すでに小さい場合など) や Blob URL、SVGなどはスキップまたは判定
+
+  // Data URL (SVG) や Blob URL はそのまま利用
   if (srcUrl.startsWith('data:image/svg+xml') || srcUrl.startsWith('blob:')) {
     return srcUrl;
   }
@@ -35,7 +98,7 @@ export async function getOptimizedImageUrl(
     format = 'image/webp',
   } = options;
 
-  const cacheKey = `${srcUrl}_${maxWidth}x${maxHeight}_q${quality}_${format}`;
+  const cacheKey = buildCacheKey(srcUrl, options);
 
   if (optimizedImageCache.has(cacheKey)) {
     return optimizedImageCache.get(cacheKey)!;
@@ -46,8 +109,21 @@ export async function getOptimizedImageUrl(
   }
 
   const promise = new Promise<string>((resolve) => {
+    let settled = false;
+    const finish = (result: string) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(safetyTimer);
+      resolve(result);
+    };
+
+    const safetyTimer = window.setTimeout(() => {
+      finish(srcUrl);
+    }, 12000);
+
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
 
     img.onload = () => {
       try {
@@ -55,7 +131,7 @@ export async function getOptimizedImageUrl(
         let height = img.naturalHeight || img.height;
 
         if (width === 0 || height === 0) {
-          resolve(srcUrl);
+          finish(srcUrl);
           return;
         }
 
@@ -72,7 +148,7 @@ export async function getOptimizedImageUrl(
 
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(srcUrl);
+          finish(srcUrl);
           return;
         }
 
@@ -84,38 +160,185 @@ export async function getOptimizedImageUrl(
         canvas.toBlob(
           (blob) => {
             if (!blob) {
-              resolve(srcUrl);
+              finish(srcUrl);
               return;
             }
             const optimizedUrl = URL.createObjectURL(blob);
             optimizedImageCache.set(cacheKey, optimizedUrl);
-            resolve(optimizedUrl);
+            finish(optimizedUrl);
           },
           format,
           quality
         );
       } catch (err) {
         console.warn('Image optimization failed, falling back to original:', err);
-        resolve(srcUrl);
+        finish(srcUrl);
       }
     };
 
     img.onerror = () => {
-      // 読み込みエラー時は元のURLを返却
-      resolve(srcUrl);
+      // 読み込みエラー・CORS非対応時は元のURLを返却
+      finish(srcUrl);
     };
 
     img.src = srcUrl;
   });
 
   optimizingPromises.set(cacheKey, promise);
-  
+
   try {
     const result = await promise;
     return result;
   } finally {
     optimizingPromises.delete(cacheKey);
   }
+}
+
+/**
+ * Decode a single image URL and keep its HTMLImageElement strongly referenced in memory
+ * so subsequent DOM mounts paint immediately with zero blank frames.
+ */
+export async function decodeAndCacheImage(url: string, timeoutMs = 12000): Promise<void> {
+  if (!url) return;
+
+  const existing = decodedImageCache.get(url);
+  if (existing && existing.complete && existing.naturalWidth > 0) {
+    // Refresh LRU position
+    retainDecodedImage(url, existing);
+    return;
+  }
+
+  const inflight = decodingPromises.get(url);
+  if (inflight) {
+    return inflight;
+  }
+
+  const task = new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve();
+    };
+
+    const timer = window.setTimeout(finish, timeoutMs);
+
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+
+    const onReady = () => {
+      if (img.naturalWidth > 0) {
+        retainDecodedImage(url, img);
+      }
+      finish();
+    };
+
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img.decode().then(onReady).catch(onReady);
+      } else {
+        onReady();
+      }
+    };
+
+    img.onerror = finish;
+    img.src = url;
+
+    // If already synchronously cached by the browser
+    if (img.complete && img.naturalWidth > 0) {
+      if (typeof img.decode === 'function') {
+        img.decode().then(onReady).catch(onReady);
+      } else {
+        onReady();
+      }
+    }
+  });
+
+  decodingPromises.set(url, task);
+  try {
+    await task;
+  } finally {
+    decodingPromises.delete(url);
+  }
+}
+
+/**
+ * Optimize (when possible), download, decode, and retain in memory a single image asset.
+ * Always returns the displayable URL (optimized Blob URL or fallback original URL).
+ */
+export async function preloadAndDecodeImage(
+  srcUrl: string,
+  options: OptimizeOptions = {}
+): Promise<string> {
+  if (!srcUrl) return srcUrl;
+  let finalUrl = srcUrl;
+  try {
+    const optimized = await getOptimizedImageUrl(srcUrl, options);
+    if (optimized) {
+      finalUrl = optimized;
+    }
+  } catch {
+    finalUrl = srcUrl;
+  }
+  await decodeAndCacheImage(finalUrl);
+  return finalUrl;
+}
+
+export interface PreloadBatchEntry {
+  url: string;
+  options: OptimizeOptions;
+}
+
+/**
+ * Preload & decode a batch of scenario assets in parallel, waiting until all complete
+ * (up to a generous maxWaitMs safety cap) and returning a map of original URL -> display URL.
+ */
+export async function preloadImageBatch(
+  entries: PreloadBatchEntry[],
+  maxWaitMs = 20000
+): Promise<Record<string, string>> {
+  const resolvedMap: Record<string, string> = {};
+  const uniqueEntries: PreloadBatchEntry[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of entries) {
+    if (!entry.url) continue;
+    const dedupKey = `${entry.url}::${buildCacheKey(entry.url, entry.options)}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    uniqueEntries.push(entry);
+
+    // Seed with any synchronously cached URL right away
+    const cached = getCachedOptimizedImageUrl(entry.url, entry.options);
+    if (cached) {
+      resolvedMap[entry.url] = cached;
+    }
+  }
+
+  if (uniqueEntries.length === 0) {
+    return resolvedMap;
+  }
+
+  const allWork = Promise.allSettled(
+    uniqueEntries.map(async ({ url, options }) => {
+      const displayUrl = await preloadAndDecodeImage(url, options);
+      resolvedMap[url] = displayUrl || url;
+    })
+  ).then(() => {});
+
+  let timeoutId: number | null = null;
+  const maxWaitPromise = new Promise<void>((resolve) => {
+    timeoutId = window.setTimeout(resolve, maxWaitMs);
+  });
+
+  await Promise.race([allWork, maxWaitPromise]);
+  if (timeoutId !== null) {
+    window.clearTimeout(timeoutId);
+  }
+
+  return resolvedMap;
 }
 
 /**

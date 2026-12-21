@@ -60,8 +60,8 @@ export default function BlogEditor({
     return parseBlogContent(currentBlog.content);
   }, [currentBlog]);
 
-  const safeDuration = Number.isFinite(endingTestDuration) && endingTestDuration >= 10
-    ? Math.min(600, endingTestDuration)
+  const safeDuration = Number.isFinite(endingTestDuration) && endingTestDuration > 0
+    ? Math.max(5, Math.min(600, endingTestDuration))
     : 45;
 
   const trimmedBpm = endingTestBpm.trim();
@@ -70,6 +70,23 @@ export default function BlogEditor({
     Number.isFinite(parsedBpm) && parsedBpm > 0
       ? Math.max(40, Math.min(300, parsedBpm))
       : null;
+
+  const isAvantTier = safeDuration <= 8;
+  const isTeaserTier = safeDuration <= 15;
+  const isFullMvTier = safeDuration >= 61;
+  const endingShareLabel = isAvantTier
+    ? safeBpm !== null
+      ? `アバン (${safeBpm})`
+      : 'アバンテスト'
+    : isTeaserTier
+      ? safeBpm !== null
+        ? `フラッシュ (${safeBpm})`
+        : 'フラッシュテスト'
+      : isFullMvTier
+        ? `フルMV (${safeBpm ?? 128})`
+        : safeBpm !== null
+          ? `MVテスト (${safeBpm})`
+          : 'EDテスト';
 
   return (
     <div className="max-w-4xl mx-auto flex flex-col gap-6 p-4 md:p-6" id="blog-editor-root">
@@ -85,7 +102,7 @@ export default function BlogEditor({
             ? (url) => onTestEndingFetchUrl(url, safeDuration, safeBpm)
             : undefined
         }
-        endingTestLabel={safeBpm !== null ? `MVテスト (${safeBpm})` : 'EDテスト'}
+        endingTestLabel={endingShareLabel}
         variant="top"
         noteUsername={noteUsername}
         onNoteUsernameChange={onNoteUsernameChange}
@@ -116,7 +133,7 @@ export default function BlogEditor({
                             <label className="flex items-center gap-1 pl-2 text-[11px] font-semibold text-zinc-600 whitespace-nowrap">
                               <input
                                 type="number"
-                                min={10}
+                                min={5}
                                 max={600}
                                 value={endingTestDuration}
                                 onChange={(e) => setEndingTestDuration(Number(e.target.value))}
@@ -127,37 +144,57 @@ export default function BlogEditor({
                             </label>
                             <label
                               className="flex items-center gap-1 pl-1 text-[11px] font-semibold text-zinc-600 whitespace-nowrap"
-                              title="BPM（tmp=XX）を入力するとMVモード、空欄なら通常エンディングで再生します"
+                              title="8秒以下=アバン（クレジット省略・最短5秒）/ 9〜15秒=超高速フラッシュ / 16〜60秒=通常ED（BPM入力でMV）/ 61秒以上=フルMV（空欄時はBPM128）"
                             >
                               <span className="text-[10px] font-mono text-zinc-500">BPM</span>
                               <input
                                 type="number"
                                 min={40}
                                 max={300}
-                                placeholder="空=ED"
+                                placeholder="任意"
                                 value={endingTestBpm}
                                 onChange={(e) => setEndingTestBpm(e.target.value)}
                                 className="w-16 text-center font-mono tabular-nums text-xs py-1 px-1 rounded-md border border-zinc-200 bg-white text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:border-rose-500"
-                                aria-label="MV用BPM（tmpオプション）"
+                                aria-label="MV・ティザー用BPM（tmpオプション）"
                               />
                             </label>
                             <button
                               type="button"
                               onClick={() => onPlayEndingScenario(scenario, safeDuration, safeBpm)}
                               className={`flex items-center gap-1.5 text-xs text-white font-bold py-2 px-3.5 rounded-lg shadow-xs transition-all cursor-pointer whitespace-nowrap ${
-                                safeBpm !== null
-                                  ? 'bg-rose-600 hover:bg-rose-700'
-                                  : 'bg-indigo-600 hover:bg-indigo-700'
+                                isTeaserTier
+                                  ? 'bg-amber-600 hover:bg-amber-700'
+                                  : isFullMvTier || safeBpm !== null
+                                    ? 'bg-rose-600 hover:bg-rose-700'
+                                    : 'bg-indigo-600 hover:bg-indigo-700'
                               }`}
                               id={`btn-test-ending-${scenario.id}`}
                               title={
-                                safeBpm !== null
-                                  ? `BPM ${safeBpm}（tmp=${safeBpm}）のMVモードでテスト再生します`
-                                  : 'アニメED風のエンディングモード（mode=ending）をテスト再生します'
+                                isAvantTier
+                                  ? `${safeDuration}秒のアバン用フラッシュ（8秒以下はクレジット省略・最短5秒）をテスト再生します`
+                                  : isTeaserTier
+                                    ? safeBpm !== null
+                                      ? `${safeDuration}秒・BPM ${safeBpm}同期の超高速フラッシュモードをテスト再生します`
+                                      : `${safeDuration}秒の超高速フラッシュ・ティザーモード（15秒以下自動判定）をテスト再生します`
+                                    : isFullMvTier
+                                      ? `${safeDuration}秒・BPM ${safeBpm ?? 128}のフルバージョンMV（5フェーズ構成）をテスト再生します`
+                                      : safeBpm !== null
+                                        ? `BPM ${safeBpm}（tmp=${safeBpm}）のMVモードでテスト再生します`
+                                        : 'アニメED風のエンディングモード（mode=ending）をテスト再生します'
                               }
                             >
                               <Film className="w-3.5 h-3.5" />
-                              <span>{safeBpm !== null ? 'MVテスト再生' : 'EDテスト再生'}</span>
+                              <span>
+                                {isAvantTier
+                                  ? 'アバンテスト'
+                                  : isTeaserTier
+                                    ? 'フラッシュテスト'
+                                    : isFullMvTier
+                                      ? 'フルMVテスト'
+                                      : safeBpm !== null
+                                        ? 'MVテスト再生'
+                                        : 'EDテスト再生'}
+                              </span>
                             </button>
                             {onPlayAllScenario && (
                               <button
@@ -166,13 +203,29 @@ export default function BlogEditor({
                                 className="flex items-center gap-1.5 text-xs bg-zinc-800 hover:bg-zinc-900 text-white font-bold py-2 px-3 rounded-lg shadow-xs transition-all cursor-pointer whitespace-nowrap"
                                 id={`btn-test-all-${scenario.id}`}
                                 title={
-                                  safeBpm !== null
-                                    ? `本編からBPM ${safeBpm}のMV演出まで連続再生します（mode=all&tmp=${safeBpm}）`
-                                    : '本編からエンディング演出まで連続再生します（mode=all）'
+                                  isAvantTier
+                                    ? `本編から${safeDuration}秒のアバン演出（クレジット省略）まで連続再生します（mode=all）`
+                                    : isTeaserTier
+                                      ? `本編から${safeDuration}秒の超高速フラッシュ演出まで連続再生します（mode=all）`
+                                      : isFullMvTier
+                                        ? `本編から${safeDuration}秒のフルバージョンMV演出まで連続再生します（mode=all）`
+                                        : safeBpm !== null
+                                          ? `本編からBPM ${safeBpm}のMV演出まで連続再生します（mode=all&tmp=${safeBpm}）`
+                                          : '本編からエンディング演出まで連続再生します（mode=all）'
                                 }
                               >
                                 <Play className="w-3.5 h-3.5 fill-current" />
-                                <span>{safeBpm !== null ? '本編+MV' : '本編+ED'}</span>
+                                <span>
+                                  {isAvantTier
+                                    ? '本編+アバン'
+                                    : isTeaserTier
+                                      ? '本編+フラッシュ'
+                                      : isFullMvTier
+                                        ? '本編+フルMV'
+                                        : safeBpm !== null
+                                          ? '本編+MV'
+                                          : '本編+ED'}
+                                </span>
                               </button>
                             )}
                           </div>

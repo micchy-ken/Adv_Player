@@ -8,7 +8,12 @@ import { ParsedScenario, ScenarioConfig, DialogueItem, CharacterConfig } from '.
 import { motion, AnimatePresence } from 'motion/react';
 import { Play, Pause, RotateCcw, Volume2, VolumeX, X, ChevronRight, CornerDownLeft, Eye, MessageSquare, FastForward, Compass } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
-import { getOptimizedImageUrl } from '../utils/imageOptimizer';
+import {
+  CHARACTER_OPTIMIZE_OPTIONS,
+  ITEM_OPTIMIZE_OPTIONS,
+  preloadImageBatch,
+  SCENE_OPTIMIZE_OPTIONS,
+} from '../utils/imageOptimizer';
 import { computeTitleCardLayout } from '../utils/titleCardLayout';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 
@@ -753,43 +758,19 @@ export default function AdventureGameView({
       }
     });
 
-    const preloadAndDecode = async (
-      src: string,
-      opts: { maxWidth: number; maxHeight: number; quality: number }
-    ) => {
-      try {
-        const optimizedUrl = await getOptimizedImageUrl(src, opts);
-        await new Promise<void>((resolve) => {
-          const img = new Image();
-          img.referrerPolicy = 'no-referrer';
-          img.onload = () => resolve();
-          img.onerror = () => resolve();
-          img.src = optimizedUrl || src;
-        });
-      } catch {
-        // Ignore individual asset failure so playback never blocks
-      }
-    };
-
-    const preloadTasks: Promise<void>[] = [
-      ...Array.from(sceneUrls).map((url) =>
-        preloadAndDecode(url, { maxWidth: 1920, maxHeight: 1920, quality: 0.92 })
-      ),
-      ...Array.from(charUrls).map((url) =>
-        preloadAndDecode(url, { maxWidth: 1024, maxHeight: 1365, quality: 0.92 })
-      ),
-      ...Array.from(itemUrls).map((url) =>
-        preloadAndDecode(url, { maxWidth: 512, maxHeight: 512, quality: 0.85 })
-      ),
+    const preloadEntries = [
+      ...Array.from(sceneUrls).map((url) => ({ url, options: SCENE_OPTIMIZE_OPTIONS })),
+      ...Array.from(charUrls).map((url) => ({ url, options: CHARACTER_OPTIMIZE_OPTIONS })),
+      ...Array.from(itemUrls).map((url) => ({ url, options: ITEM_OPTIMIZE_OPTIONS })),
     ];
 
     const minDisplayPromise = new Promise<void>((resolve) => {
       minTimer = setTimeout(resolve, 1500);
     });
     const maxWaitPromise = new Promise<void>((resolve) => {
-      maxTimer = setTimeout(resolve, 5000);
+      maxTimer = setTimeout(resolve, 20000);
     });
-    const preloadAllPromise = Promise.allSettled(preloadTasks).then(() => {});
+    const preloadAllPromise = preloadImageBatch(preloadEntries, 20000).then(() => {});
 
     Promise.race([
       Promise.all([preloadAllPromise, minDisplayPromise]).then(() => {}),
@@ -1458,7 +1439,7 @@ export default function AdventureGameView({
             <OptimizedImage
               src={charConfig.avatarUrl}
               alt={charConfig.displayName}
-              optimizeOptions={cinemaMode ? { maxWidth: 1024, maxHeight: 1365, quality: 0.92 } : { maxWidth: 512, maxHeight: 768, quality: 0.85 }}
+              optimizeOptions={cinemaMode ? CHARACTER_OPTIMIZE_OPTIONS : { maxWidth: 512, maxHeight: 768, quality: 0.85 }}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-top"
             />
@@ -1646,7 +1627,7 @@ export default function AdventureGameView({
               <OptimizedImage
                 src={currentSceneState.bgUrl}
                 alt="Adventure Game Background"
-                optimizeOptions={cinemaMode ? { maxWidth: 1920, maxHeight: 1920, quality: 0.92 } : { maxWidth: 1280, maxHeight: 800, quality: 0.85 }}
+                optimizeOptions={cinemaMode ? SCENE_OPTIMIZE_OPTIONS : { maxWidth: 1280, maxHeight: 800, quality: 0.85 }}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover select-none pointer-events-none"
               />
@@ -1815,7 +1796,7 @@ export default function AdventureGameView({
                         <OptimizedImage 
                           src={itemConfig.imageUrl} 
                           alt={itemConfig.name}
-                          optimizeOptions={{ maxWidth: 512, maxHeight: 512, quality: 0.85 }}
+                          optimizeOptions={ITEM_OPTIMIZE_OPTIONS}
                           className="max-h-[38dvh] sm:max-h-[44dvh] max-w-[80vw] object-contain rounded-2xl border-2 border-white/20"
                         />
                       </div>

@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { getOptimizedImageUrl, OptimizeOptions } from '../utils/imageOptimizer';
+import {
+  getCachedOptimizedImageUrl,
+  getOptimizedImageUrl,
+  OptimizeOptions,
+} from '../utils/imageOptimizer';
 
 interface OptimizedImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src: string;
@@ -17,16 +21,29 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
   alt = '',
   ...props
 }) => {
-  const [displaySrc, setDisplaySrc] = useState<string>(src);
-  const [isLoading, setIsLoading] = useState<boolean>(!useOriginal);
+  const cachedSyncUrl =
+    useOriginal || !src ? src : getCachedOptimizedImageUrl(src, optimizeOptions);
+
+  const [displaySrc, setDisplaySrc] = useState<string>(cachedSyncUrl || src);
+  const [isLoading, setIsLoading] = useState<boolean>(!useOriginal && Boolean(src) && !cachedSyncUrl);
   const [hasError, setHasError] = useState<boolean>(false);
+
+  const optionsKey = JSON.stringify(optimizeOptions);
 
   useEffect(() => {
     let isMounted = true;
-    
+
     if (useOriginal || !src) {
       setDisplaySrc(src);
       setIsLoading(false);
+      return;
+    }
+
+    const syncHit = getCachedOptimizedImageUrl(src, optimizeOptions);
+    if (syncHit) {
+      setDisplaySrc(syncHit);
+      setIsLoading(false);
+      setHasError(false);
       return;
     }
 
@@ -51,7 +68,7 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [src, useOriginal, JSON.stringify(optimizeOptions)]);
+  }, [src, useOriginal, optionsKey]);
 
   const handleError = () => {
     if (!hasError) {
@@ -70,6 +87,8 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
       {...props}
       src={displaySrc}
       alt={alt}
+      decoding={props.decoding ?? (cachedSyncUrl ? 'sync' : 'async')}
+      loading={props.loading ?? 'eager'}
       onError={handleError}
       className={`${className} ${isLoading ? 'animate-pulse opacity-80' : 'transition-opacity duration-300 opacity-100'}`}
     />

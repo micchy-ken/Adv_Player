@@ -11,6 +11,7 @@ import ScenarioManager from './components/ScenarioManager';
 import AdventureGameView from './components/AdventureGameView';
 import EndingModeView from './components/EndingModeView';
 import MvModeView from './components/MvModeView';
+import TeaserFlashView from './components/TeaserFlashView';
 import ShareLinkGenerator from './components/ShareLinkGenerator';
 import { parseBlogContent, extractEntryLinks } from './utils/parser';
 import {
@@ -361,12 +362,11 @@ export default function App() {
     const allMode = modeParam === 'all';
     const cinemaMode = modeParam === 'cinema' || allMode;
     const endingMode = modeParam === 'ending';
-    const rawDuration = sp.get('duration');
-    const parsedDuration = rawDuration ? Number(rawDuration) : NaN;
-    const endingDurationSec =
-      Number.isFinite(parsedDuration) && parsedDuration > 0
-        ? Math.max(10, Math.min(600, parsedDuration))
-        : 45;
+    const rawDuration = sp.get('duration')?.trim() ?? '';
+    const parsedDuration = rawDuration !== '' ? Number(rawDuration) : NaN;
+    const endingDurationSec = Number.isFinite(parsedDuration)
+      ? Math.max(5, Math.min(600, parsedDuration))
+      : 45;
 
     const rawTmp = sp.get('tmp')?.trim() ?? '';
     const parsedTmp = rawTmp !== '' ? Number(rawTmp) : NaN;
@@ -1016,8 +1016,8 @@ export default function App() {
               endingMode: mode !== undefined ? isEnding : prev.endingMode,
               allMode: mode !== undefined ? isAll : prev.allMode,
               endingDurationSec:
-                Number.isFinite(parsedMsgDuration) && parsedMsgDuration > 0
-                  ? Math.max(10, Math.min(600, parsedMsgDuration))
+                duration !== undefined && Number.isFinite(parsedMsgDuration)
+                  ? Math.max(5, Math.min(600, parsedMsgDuration))
                   : prev.endingDurationSec,
               endingBpm:
                 tmp !== undefined
@@ -1208,6 +1208,15 @@ export default function App() {
   const activeEndingMinimalUI = endingPreviewOverride?.active
     ? false
     : playerOptions.minimalUI;
+  // 3-tier automatic ending routing by duration:
+  // <= 15s: Ultra-Fast Flash Teaser | 16-60s: Anime ED (or Short MV if tmp=BPM) | >= 61s: 5-Phase Full MV
+  const activeEndingVariant: 'teaser' | 'ed' | 'mv' =
+    activeEndingDurationSec <= 15
+      ? 'teaser'
+      : activeEndingDurationSec >= 61 || activeEndingBpm !== null
+        ? 'mv'
+        : 'ed';
+  const resolvedMvBpm = activeEndingBpm ?? 128;
 
   // Generate dynamic embeddable script and share links (defaults to https://towaz-pfs.github.io/Adv_Player/)
   const currentAppURL = getShareAppBaseUrl();
@@ -1261,13 +1270,24 @@ export default function App() {
         <AnimatePresence>
           {activePlayScenario && (
             shouldRenderEndingPhase ? (
-              activeEndingBpm !== null ? (
-                <MvModeView
+              activeEndingVariant === 'teaser' ? (
+                <TeaserFlashView
                   scenario={activePlayScenario}
                   config={resolvedConfig}
                   allConfigs={scenarios}
                   durationSec={activeEndingDurationSec}
                   bpm={activeEndingBpm}
+                  minimalUI={activeEndingMinimalUI}
+                  loop={playerOptions.loop && !isAllModeActive}
+                  onClose={handleClosePlayer}
+                />
+              ) : activeEndingVariant === 'mv' ? (
+                <MvModeView
+                  scenario={activePlayScenario}
+                  config={resolvedConfig}
+                  allConfigs={scenarios}
+                  durationSec={activeEndingDurationSec}
+                  bpm={resolvedMvBpm}
                   minimalUI={activeEndingMinimalUI}
                   loop={playerOptions.loop && !isAllModeActive}
                   onClose={handleClosePlayer}
@@ -1744,13 +1764,24 @@ export default function App() {
       <AnimatePresence>
         {activePlayScenario && (
           shouldRenderEndingPhase ? (
-            activeEndingBpm !== null ? (
-              <MvModeView
+            activeEndingVariant === 'teaser' ? (
+              <TeaserFlashView
                 scenario={activePlayScenario}
                 config={resolvedConfig}
                 allConfigs={scenarios}
                 durationSec={activeEndingDurationSec}
                 bpm={activeEndingBpm}
+                minimalUI={activeEndingMinimalUI}
+                loop={playerOptions.loop && !isAllModeActive}
+                onClose={handleClosePlayer}
+              />
+            ) : activeEndingVariant === 'mv' ? (
+              <MvModeView
+                scenario={activePlayScenario}
+                config={resolvedConfig}
+                allConfigs={scenarios}
+                durationSec={activeEndingDurationSec}
+                bpm={resolvedMvBpm}
                 minimalUI={activeEndingMinimalUI}
                 loop={playerOptions.loop && !isAllModeActive}
                 onClose={handleClosePlayer}

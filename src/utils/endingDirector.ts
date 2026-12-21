@@ -21,6 +21,8 @@ export interface EndingBackgroundSlide {
 export type EndingFontSizeTier = 'sm' | 'md' | 'lg';
 export type EndingTextOrientation = 'horizontal' | 'vertical';
 
+export type EndingDepthPlane = 'near' | 'far';
+
 export interface EndingDialogueTrack {
   id: string;
   text: string;
@@ -32,6 +34,7 @@ export interface EndingDialogueTrack {
   startSec: number;
   travelSec: number;
   direction: 1 | -1; // horizontal: -1 (right->left); vertical: -1 (bottom->top) or 1 (top->bottom)
+  isClosingLine?: boolean;
 }
 
 export interface EndingCharacterTrack {
@@ -45,6 +48,21 @@ export interface EndingCharacterTrack {
   bottomOffsetPx: number;
   direction: 1 | -1; // -1: right->left, 1: left->right
   scale: number;
+  depthPlane: EndingDepthPlane;
+}
+
+export interface EndingAmbientParticle {
+  id: string;
+  xStartPercent: number;
+  yStartPercent: number;
+  driftXPercent: number;
+  driftYPercent: number;
+  sizePx: number;
+  blurPx: number;
+  maxOpacity: number;
+  pulsePhase: number;
+  pulseSpeed: number;
+  tint: string;
 }
 
 export interface EndingPlan {
@@ -52,11 +70,15 @@ export interface EndingPlan {
   creditsDurationSec: number;
   fadeOutDurationSec: number;
   mainDurationSec: number;
+  slowdownWindowSec: number;
   backgrounds: EndingBackgroundSlide[];
   dialogueTracks: EndingDialogueTrack[];
   characterTracks: EndingCharacterTrack[];
+  ambientParticles: EndingAmbientParticle[];
   castNames: string[];
   preloadUrls: string[];
+  preloadBgUrls: string[];
+  preloadCharUrls: string[];
 }
 
 /** Deterministic PRNG (Mulberry32) so layouts are balanced and reproducible per scenario */
@@ -354,14 +376,14 @@ export function buildEndingPlan(
     }
   });
 
-  // Schedule Layer 3 character glides with guaranteed anti-overlap spacing
+  // Schedule Layer 3 character glides with staggered near/far parallax planes
   const characterTracks: EndingCharacterTrack[] = [];
   if (characterSprites.length > 0) {
     // Repeat sprites cleanly if mainDuration is long and cast is small (1–2 chars)
     const desiredPasses =
       characterSprites.length === 1
-        ? Math.max(1, Math.min(3, Math.round(mainDurationSec / 18)))
-        : characterSprites.length === 2 && mainDurationSec >= 34
+        ? Math.max(2, Math.min(4, Math.round(mainDurationSec / 14)))
+        : characterSprites.length === 2 && mainDurationSec >= 28
           ? 2
           : 1;
 
@@ -371,15 +393,30 @@ export function buildEndingPlan(
     }
 
     const count = paradeList.length;
-    // Space entries evenly so portraits maintain wide separation and never stack
-    const strideSec = mainDurationSec / count;
-    const baseTravelSec = Math.min(20, Math.max(11, strideSec * 1.38));
+    // Space entries with staggered timing so near (larger/faster) & far (smaller/slower) weave cleanly
+    const strideSec = mainDurationSec / Math.max(1, count);
+    const baseTravelSec = Math.min(20, Math.max(12, strideSec * 1.42));
 
     paradeList.forEach((char, idx) => {
-      // Alternate gentle vertical anchor offset for depth without clutter
-      const bottomOffsetPx = idx % 2 === 0 ? 18 : 34;
-      // Start first character slightly before 0 so it enters right away smoothly
-      const startSec = idx === 0 ? -baseTravelSec * 0.12 : idx * strideSec - baseTravelSec * 0.08;
+      // Alternate foreground ('near') and background ('far') depth planes for unmistakable stereo depth
+      const depthPlane: EndingDepthPlane = idx % 2 === 0 ? 'near' : 'far';
+      const isNear = depthPlane === 'near';
+
+      // Foreground moves slightly faster & sits lower/larger; midground moves slower & sits higher/smaller
+      const travelSec = Number(
+        (isNear ? baseTravelSec * 0.92 : baseTravelSec * 1.2).toFixed(2)
+      );
+      const scale = isNear
+        ? Number((1.06 + rng() * 0.08).toFixed(2))
+        : Number((0.78 + rng() * 0.06).toFixed(2));
+      const bottomOffsetPx = isNear
+        ? Math.round(6 + rng() * 14)
+        : Math.round(54 + rng() * 26);
+
+      // Stagger start times slightly between near/far planes to accentuate optical parallax
+      const planeLag = isNear ? -baseTravelSec * 0.1 : strideSec * 0.14 - baseTravelSec * 0.06;
+      const startSec = idx === 0 ? -travelSec * 0.1 : idx * strideSec + planeLag;
+
       characterTracks.push({
         id: `char-track-${idx}-${char.key}`,
         key: char.key,
@@ -387,10 +424,11 @@ export function buildEndingPlan(
         avatarUrl: char.avatarUrl,
         color: char.color,
         startSec,
-        travelSec: baseTravelSec,
+        travelSec,
         bottomOffsetPx,
-        direction: -1, // Unified right-to-left parade prevents mid-screen collisions
-        scale: idx % 2 === 0 ? 1.0 : 0.94,
+        direction: -1, // Unified right-to-left parade with parallax overtake
+        scale,
+        depthPlane,
       });
     });
   }
@@ -430,55 +468,79 @@ export function buildEndingPlan(
 
     const sizeTiers: EndingFontSizeTier[] = ['sm', 'md', 'lg'];
 
+    const slowdownWindowSec = Math.min(5.2, Math.max(2.6, mainDurationSec * 0.16));
+    const regularSpanEnd = Math.max(2, mainDurationSec - slowdownWindowSec - 1.2);
+
     for (let i = 0; i < targetTrackCount; i++) {
       const sample = rawExcerpts[i % rawExcerpts.length];
-      // Interleave horizontal & vertical (~55% horizontal, ~45% vertical)
-      const orientation: EndingTextOrientation = i % 2 === 0 ? 'horizontal' : 'vertical';
+      const isLastTrack = i === targetTrackCount - 1;
+
+      // Interleave horizontal & vertical (~55% horizontal, ~45% vertical), keeping closing line horizontal for serene readability
+      const orientation: EndingTextOrientation = isLastTrack
+        ? 'horizontal'
+        : i % 2 === 0
+          ? 'horizontal'
+          : 'vertical';
 
       // Weighted random font size: small (35%), medium (42%), large (23%)
       const sizeRoll = rng();
-      const sizeTier: EndingFontSizeTier =
-        sizeRoll < 0.35 ? sizeTiers[0] : sizeRoll < 0.77 ? sizeTiers[1] : sizeTiers[2];
+      const sizeTier: EndingFontSizeTier = isLastTrack
+        ? 'lg'
+        : sizeRoll < 0.35
+          ? sizeTiers[0]
+          : sizeRoll < 0.77
+            ? sizeTiers[1]
+            : sizeTiers[2];
 
       // Larger text drifts slightly slower and softer for cinematic parallax depth
       const baseSpeed =
         sizeTier === 'lg'
-          ? 14.5 + rng() * 5.0
+          ? 14.5 + rng() * 4.5
           : sizeTier === 'md'
-            ? 11.5 + rng() * 4.5
-            : 9.0 + rng() * 4.0;
-      const travelSec = Math.min(mainDurationSec * 0.72, Math.max(6.5, baseSpeed));
+            ? 11.5 + rng() * 4.0
+            : 9.2 + rng() * 3.8;
+      const travelSec = isLastTrack
+        ? Math.min(mainDurationSec * 0.55, Math.max(8.5, slowdownWindowSec * 2.15))
+        : Math.min(mainDurationSec * 0.72, Math.max(6.5, baseSpeed));
 
-      const opacity =
-        sizeTier === 'lg'
-          ? Number((0.38 + rng() * 0.24).toFixed(2))
+      const opacity = isLastTrack
+        ? 0.92
+        : sizeTier === 'lg'
+          ? Number((0.36 + rng() * 0.22).toFixed(2))
           : sizeTier === 'md'
-            ? Number((0.52 + rng() * 0.28).toFixed(2))
-            : Number((0.62 + rng() * 0.28).toFixed(2));
+            ? Number((0.5 + rng() * 0.26).toFixed(2))
+            : Number((0.6 + rng() * 0.26).toFixed(2));
 
       let lanePercent: number;
-      if (orientation === 'horizontal') {
+      if (isLastTrack) {
+        lanePercent = 43;
+      } else if (orientation === 'horizontal') {
         lanePercent = horizontalLanes[hLaneIdx % horizontalLanes.length] + (rng() * 5 - 2.5);
         hLaneIdx++;
       } else {
         lanePercent = verticalLanes[vLaneIdx % verticalLanes.length] + (rng() * 4 - 2);
         vLaneIdx++;
       }
-      lanePercent = Math.max(8, Math.min(90, lanePercent));
+      lanePercent = Math.max(10, Math.min(86, lanePercent));
 
-      // Distribute across -2.5s .. (mainDurationSec - 3.0s) so lines are flowing immediately at t=0
+      // Distribute regular tracks up to the slowdown window; anchor the final closing line right into the lingering finale
       const spanStart = -Math.min(3.0, travelSec * 0.28);
-      const spanEnd = Math.max(spanStart + 1, mainDurationSec - Math.min(3.5, travelSec * 0.35));
-      const baseProgress = targetTrackCount > 1 ? i / (targetTrackCount - 1) : 0;
-      const jitter = (rng() - 0.5) * (mainDurationSec / targetTrackCount) * 0.55;
-      const startSec = spanStart + baseProgress * (spanEnd - spanStart) + jitter;
+      const regularCount = Math.max(1, targetTrackCount - 1);
+      const baseProgress = regularCount > 1 ? i / (regularCount - 1) : 0;
+      const jitter = (rng() - 0.5) * (regularSpanEnd / Math.max(1, regularCount)) * 0.45;
+      const startSec = isLastTrack
+        ? Math.max(0, mainDurationSec - travelSec * 0.62)
+        : spanStart + baseProgress * Math.max(1, regularSpanEnd - spanStart) + jitter;
 
       const direction: 1 | -1 = orientation === 'horizontal' ? -1 : rng() < 0.7 ? -1 : 1;
 
+      // For the final closing track, pick the very last dialogue excerpt in the scenario for narrative resonance
+      const finalSample = isLastTrack ? rawExcerpts[rawExcerpts.length - 1] : sample;
+
       dialogueTracks.push({
         id: `dlg-track-${i}`,
-        text: sample.text,
-        speaker: sample.speaker,
+        text: finalSample.text,
+        speaker: finalSample.speaker,
         orientation,
         sizeTier,
         opacity,
@@ -486,15 +548,52 @@ export function buildEndingPlan(
         startSec,
         travelSec,
         direction,
+        isClosingLine: isLastTrack,
       });
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 4. Generate a delicate handful (12) of foreground bokeh light & dust particles
+  // ---------------------------------------------------------------------------
+  const particleTints = ['#ffffff', '#fff7e6', '#e8f1ff', '#ffeed6'];
+  const ambientParticles: EndingAmbientParticle[] = [];
+  const particleCount = 12;
+
+  for (let i = 0; i < particleCount; i++) {
+    const isBokehOrb = i % 3 === 0;
+    ambientParticles.push({
+      id: `ed-particle-${i}`,
+      xStartPercent: Number((8 + rng() * 94).toFixed(1)),
+      yStartPercent: Number((14 + rng() * 76).toFixed(1)),
+      driftXPercent: Number((-18 - rng() * 24).toFixed(1)),
+      driftYPercent: Number((-10 - rng() * 18).toFixed(1)),
+      sizePx: isBokehOrb ? Math.round(14 + rng() * 16) : Math.round(4 + rng() * 5),
+      blurPx: isBokehOrb ? Number((2.2 + rng() * 2.8).toFixed(1)) : Number((0.6 + rng() * 0.9).toFixed(1)),
+      maxOpacity: isBokehOrb
+        ? Number((0.14 + rng() * 0.14).toFixed(2))
+        : Number((0.22 + rng() * 0.18).toFixed(2)),
+      pulsePhase: Number((rng() * Math.PI * 2).toFixed(2)),
+      pulseSpeed: Number((0.45 + rng() * 0.55).toFixed(2)),
+      tint: particleTints[i % particleTints.length],
+    });
+  }
+
+  const slowdownWindowSec = Math.min(5.2, Math.max(2.6, mainDurationSec * 0.16));
+
   // Unique URLs to preload before starting the recording timeline
+  const preloadBgSet = new Set<string>();
+  const preloadCharSet = new Set<string>();
   const preloadSet = new Set<string>();
-  usedBgUrls.forEach((u) => preloadSet.add(u));
+  usedBgUrls.forEach((u) => {
+    preloadBgSet.add(u);
+    preloadSet.add(u);
+  });
   characterSprites.forEach((c) => {
-    if (c.avatarUrl) preloadSet.add(c.avatarUrl);
+    if (c.avatarUrl) {
+      preloadCharSet.add(c.avatarUrl);
+      preloadSet.add(c.avatarUrl);
+    }
   });
 
   return {
@@ -502,11 +601,15 @@ export function buildEndingPlan(
     creditsDurationSec,
     fadeOutDurationSec,
     mainDurationSec,
+    slowdownWindowSec,
     backgrounds,
     dialogueTracks,
     characterTracks,
+    ambientParticles,
     castNames,
     preloadUrls: Array.from(preloadSet),
+    preloadBgUrls: Array.from(preloadBgSet),
+    preloadCharUrls: Array.from(preloadCharSet),
   };
 }
 
@@ -616,6 +719,8 @@ export interface MvPlan {
   ambientTracks: EndingDialogueTrack[];
   castNames: string[];
   preloadUrls: string[];
+  preloadBgUrls: string[];
+  preloadCharUrls: string[];
 }
 
 interface MvDialogueEntry {
@@ -626,139 +731,339 @@ interface MvDialogueEntry {
   sceneUrl: string | null;
 }
 
-/** Extract a punchy 2–15 char lyric excerpt ideal for kinetic MV cut-ins */
-function excerptMvLyric(rawText: string, rng: () => number, preferShortVertical: boolean): string {
-  const cleaned = rawText
-    .replace(/\r?\n+/g, ' ')
+interface MvPhraseCandidate {
+  dialogueIndex: number;
+  phraseOrder: number;
+  speaker: string;
+  text: string;
+  color: string;
+  sceneUrl: string | null;
+  score: number;
+  isIdeal: boolean;
+}
+
+const MV_PHRASE_MIN_LEN = 4;
+const MV_PHRASE_MAX_LEN = 18;
+
+const BACKCHANNEL_CORE_RE =
+  /^(?:うん|うーん|ああ|あー|はい|そう|ええ|えー|えっ|へえ|へー|まあ|よし|おっ|あっ|ふーん|なるほど|えっと|あの|その|ほら|ねえ|なあ|おい|む|ぐっ|うっ|くっ|はあ|ふう|はっ|ん|え|あ|お)+$/;
+
+/** Strip outer brackets/quotes and normalize whitespace within a single line */
+function cleanDialogueSegment(raw: string): string {
+  return raw
     .replace(/\s+/g, ' ')
-    .replace(/^[「『（(]+/, '')
-    .replace(/[」』）)]+$/, '')
+    .replace(/^[「『（(【\s]+/, '')
+    .replace(/[」』）)】\s]+$/, '')
+    .replace(/^[、。,\s]+/, '')
     .trim();
+}
 
-  if (!cleaned) return '';
-
-  const clauses = cleaned
-    .split(/(?<=[。！？!?…])|(?<=、)/)
-    .map((s) => s.replace(/^[、。\s]+/, '').trim())
-    .filter((s) => s.length >= 1);
-
-  if (preferShortVertical) {
-    const shortOnes = clauses.filter((c) => c.length >= 2 && c.length <= 9);
-    if (shortOnes.length > 0) {
-      return shortOnes[Math.floor(rng() * shortOnes.length)];
-    }
-    const base = clauses[0] || cleaned;
-    const len = Math.min(base.length, 4 + Math.floor(rng() * 5)); // 4..8 chars
-    return base.slice(0, len).replace(/[、,]+$/, '');
-  }
-
-  const punchy = clauses.filter((c) => c.length >= 5 && c.length <= 15);
-  if (punchy.length > 0) {
-    return punchy[Math.floor(rng() * punchy.length)];
-  }
-
-  const base = clauses[Math.floor(rng() * Math.max(1, clauses.length))] || cleaned;
-  if (base.length <= 15) return base;
-  const targetLen = 9 + Math.floor(rng() * 6); // 9..14 chars
-  return base.slice(0, targetLen).replace(/[、,]+$/, '');
+/** Detect meaningless short interjections or pure-punctuation filler */
+function isBackchannelOrFiller(text: string): boolean {
+  const core = text.replace(/[。、！？!?…・ーっッ\s「」『』（）()]+/g, '');
+  if (core.length < 3) return true;
+  if (BACKCHANNEL_CORE_RE.test(core)) return true;
+  return false;
 }
 
 /**
- * Score a dialogue line in the final act of the scenario to pick the most memorable
- * closing punchline for the finale cut right before credits.
+ * Split a non-narration dialogue into natural sentence/phrase units using
+ * newlines and Japanese punctuation (。！？、…).
+ * Strictly NEVER truncates text mid-word via substring/slice.
  */
-function scoreFinaleDialogue(entry: MvDialogueEntry, totalCount: number): number {
-  const cleaned = entry.text
-    .replace(/\r?\n+/g, ' ')
-    .replace(/^[「『（(]+|[」』）)]+$/g, '')
-    .trim();
+function extractNaturalPhrasesFromDialogue(
+  rawText: string
+): { text: string; isSentence: boolean }[] {
+  const lines = rawText
+    .split(/\r?\n+/)
+    .map((line) => cleanDialogueSegment(line))
+    .filter((line) => line.length > 0);
+
+  const results: { text: string; isSentence: boolean }[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (candidate: string, isSentence: boolean) => {
+    const normalized = candidate
+      .replace(/^[、。,\s]+/, '')
+      .replace(/[、,]+$/, '')
+      .trim();
+    if (!normalized || seen.has(normalized)) return;
+    seen.add(normalized);
+    results.push({ text: normalized, isSentence });
+  };
+
+  for (const line of lines) {
+    // 1. Split into sentence units keeping trailing punctuation clusters (。！？!?…) intact
+    const sentences =
+      line.match(/(?:[…・]+)?[^。！？!?…]+(?:[。！？!?…]+)?/g) || [line];
+
+    for (const rawSentence of sentences) {
+      const sentence = rawSentence
+        .replace(/^[、。,\s]+/, '')
+        .replace(/[、,]+$/, '')
+        .trim();
+      if (!sentence) continue;
+
+      const hasComma = sentence.includes('、');
+
+      if (sentence.length <= MV_PHRASE_MAX_LEN) {
+        // Complete sentence already within the ideal max length — keep whole!
+        pushUnique(sentence, true);
+      }
+
+      // 2. Also split on `、` into clean phrase units (essential when sentence > 18 chars,
+      //    and also captures punchy ！/？ ending clauses inside medium sentences)
+      if (hasComma) {
+        const clauses = sentence
+          .split('、')
+          .map((c) => c.replace(/^[、。,\s]+/, '').replace(/[、,]+$/, '').trim())
+          .filter((c) => c.length > 0);
+
+        for (const clause of clauses) {
+          if (sentence.length > MV_PHRASE_MAX_LEN || /[！？!?]$/.test(clause)) {
+            pushUnique(clause, false);
+          }
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+/** Score a natural phrase candidate for MV cut-in impact */
+function scoreMvPhrase(text: string, isSentence: boolean): number {
   let score = 0;
 
-  // Favor expressive punctuation (exclamation, question, dramatic ellipsis)
-  if (/[！!]/.test(cleaned)) score += 3.2;
-  if (/[？?]/.test(cleaned)) score += 2.2;
-  if (/[…・]{2,}|……/.test(cleaned)) score += 1.6;
+  // Strongly prioritize emotional phrases ending with ！ or ？
+  if (/(?:！？|？！|!\?|\?!)$/.test(text)) {
+    score += 6.2;
+  } else if (/[！!]$/.test(text)) {
+    score += 5.5;
+  } else if (/[？?]$/.test(text)) {
+    score += 4.5;
+  } else if (/[！？!?]/.test(text)) {
+    score += 2.0;
+  } else if (/[…・]{2,}$|…$/.test(text)) {
+    score += 1.8;
+  }
 
-  // Favor memorable mid-short length over tiny filler or overly verbose lines
-  if (cleaned.length >= 6 && cleaned.length <= 24) {
-    score += 2.5;
-  } else if (cleaned.length >= 4 && cleaned.length <= 36) {
-    score += 1.2;
-  } else if (cleaned.length <= 3) {
+  // Prefer self-contained complete sentences over comma-split half-clauses
+  if (isSentence) {
+    score += 2.2;
+  }
+
+  // Ideal MV readability window (6–14 chars is instant; 4–18 chars is solid)
+  if (text.length >= 6 && text.length <= 14) {
+    score += 2.0;
+  } else if (text.length >= MV_PHRASE_MIN_LEN && text.length <= MV_PHRASE_MAX_LEN) {
+    score += 1.0;
+  } else {
     score -= 3.0;
   }
 
-  // Penalize generic minimal backchannel responses
-  if (/^(うん|ああ|はい|そう|ええ|へえ|まあ|よし|おっ|あっ)[。！？!?…]*$/.test(cleaned)) {
-    score -= 4.0;
+  if (isBackchannelOrFiller(text)) {
+    score -= 8.0;
   }
-
-  // Gentle bias toward the very end of the scenario
-  const relativePos = totalCount > 1 ? entry.index / (totalCount - 1) : 1;
-  score += relativePos * 2.0;
 
   return score;
 }
 
 /**
- * Pick an array of `cutCount` dialogue entries in chronological progression using
- * uniform sampling across the whole scenario (preventing opening bias), while guaranteeing
- * that the final cut features an impressive line from the ending/climax act.
+ * Build the prioritized MV phrase pool from all non-narration dialogues:
+ * - Strictly prefers 4–18 char natural phrases (excluding short backchannels),
+ *   prioritizing emotional ！/？ punchlines.
+ * - Only if ideal phrases are fewer than `minNeededCount`, supplements with
+ *   shorter intact original dialogues (never truncated).
  */
-function sampleDialoguesForMv(
+function buildMvPhrasePool(
   dialogueSource: MvDialogueEntry[],
-  cutCount: number
-): (MvDialogueEntry | null)[] {
-  if (cutCount <= 0) return [];
-  if (dialogueSource.length === 0) {
-    return Array.from({ length: cutCount }, () => null);
-  }
-  if (dialogueSource.length === 1) {
-    return Array.from({ length: cutCount }, () => dialogueSource[0]);
+  minNeededCount: number
+): MvPhraseCandidate[] {
+  const idealCandidates: MvPhraseCandidate[] = [];
+  const coveredDialogueIndices = new Set<number>();
+
+  dialogueSource.forEach((entry) => {
+    const phrases = extractNaturalPhrasesFromDialogue(entry.text);
+    const validIdeal = phrases
+      .filter(
+        (p) =>
+          p.text.length >= MV_PHRASE_MIN_LEN &&
+          p.text.length <= MV_PHRASE_MAX_LEN &&
+          !isBackchannelOrFiller(p.text)
+      )
+      .map((p, pIdx) => ({
+        dialogueIndex: entry.index,
+        phraseOrder: pIdx,
+        speaker: entry.speaker,
+        text: p.text,
+        color: entry.color,
+        sceneUrl: entry.sceneUrl,
+        score: scoreMvPhrase(p.text, p.isSentence),
+        isIdeal: true,
+      }));
+
+    if (validIdeal.length > 0) {
+      coveredDialogueIndices.add(entry.index);
+      idealCandidates.push(...validIdeal);
+    }
+  });
+
+  // Rule 4: Only when ideal 4–18 char phrases are insufficient, supplement with
+  // shorter original dialogues kept completely intact (zero substring/slice)
+  if (idealCandidates.length >= Math.max(1, minNeededCount)) {
+    return idealCandidates;
   }
 
-  // 1. Identify the finale line from the last ~25% of dialogue lines (minimum last 3 lines)
-  const total = dialogueSource.length;
-  const finaleWindowSize = Math.max(2, Math.min(total, Math.max(3, Math.ceil(total * 0.25))));
-  const finaleWindowStart = Math.max(0, total - finaleWindowSize);
+  const shortage = Math.max(1, minNeededCount) - idealCandidates.length;
+  const fallbackPool: MvPhraseCandidate[] = [];
 
-  let bestFinaleIdx = total - 1;
+  dialogueSource.forEach((entry) => {
+    if (coveredDialogueIndices.has(entry.index)) return;
+    const intact = cleanDialogueSegment(entry.text.replace(/\r?\n+/g, ' '));
+    if (!intact) return;
+    fallbackPool.push({
+      dialogueIndex: entry.index,
+      phraseOrder: 0,
+      speaker: entry.speaker,
+      text: intact,
+      color: entry.color,
+      sceneUrl: entry.sceneUrl,
+      score: scoreMvPhrase(intact, true) - intact.length * 0.12,
+      isIdeal: false,
+    });
+  });
+
+  // Prefer shorter intact original dialogues first (never truncating any line)
+  fallbackPool.sort((a, b) => {
+    const aBack = isBackchannelOrFiller(a.text) ? 1 : 0;
+    const bBack = isBackchannelOrFiller(b.text) ? 1 : 0;
+    if (aBack !== bBack) return aBack - bBack;
+    if (a.text.length !== b.text.length) return a.text.length - b.text.length;
+    return b.score - a.score;
+  });
+
+  const combined = [...idealCandidates, ...fallbackPool.slice(0, shortage)];
+  // Restore strict chronological story order
+  combined.sort((a, b) =>
+    a.dialogueIndex !== b.dialogueIndex
+      ? a.dialogueIndex - b.dialogueIndex
+      : a.phraseOrder - b.phraseOrder
+  );
+
+  // Ultimate safety fallback if every single dialogue was filtered as empty
+  if (combined.length === 0 && dialogueSource.length > 0) {
+    return dialogueSource
+      .map((entry) => {
+        const intact = cleanDialogueSegment(entry.text.replace(/\r?\n+/g, ' '));
+        if (!intact) return null;
+        return {
+          dialogueIndex: entry.index,
+          phraseOrder: 0,
+          speaker: entry.speaker,
+          text: intact,
+          color: entry.color,
+          sceneUrl: entry.sceneUrl,
+          score: scoreMvPhrase(intact, true),
+          isIdeal: false,
+        };
+      })
+      .filter((x): x is MvPhraseCandidate => x !== null);
+  }
+
+  return combined;
+}
+
+/**
+ * Pick the single most memorable closing punchline from the final ~25% of the pool.
+ */
+function pickFinalePhrase(
+  pool: MvPhraseCandidate[],
+  totalDialogues: number
+): { candidate: MvPhraseCandidate; index: number } | null {
+  if (pool.length === 0) return null;
+  const finaleWindowSize = Math.max(2, Math.min(pool.length, Math.max(3, Math.ceil(pool.length * 0.25))));
+  const finaleWindowStart = Math.max(0, pool.length - finaleWindowSize);
+
+  let bestIdx = pool.length - 1;
   let bestScore = -Infinity;
-  for (let i = finaleWindowStart; i < total; i++) {
-    const s = scoreFinaleDialogue(dialogueSource[i], total);
-    if (s >= bestScore) {
-      bestScore = s;
-      bestFinaleIdx = i;
+  for (let i = finaleWindowStart; i < pool.length; i++) {
+    const item = pool[i];
+    const relPos = totalDialogues > 1 ? item.dialogueIndex / (totalDialogues - 1) : 1;
+    const finalScore = item.score + (item.isIdeal ? 4.0 : 0) + relPos * 2.2;
+    if (finalScore >= bestScore) {
+      bestScore = finalScore;
+      bestIdx = i;
     }
   }
-  const finaleEntry = dialogueSource[bestFinaleIdx];
+  return { candidate: pool[bestIdx], index: bestIdx };
+}
 
-  if (cutCount === 1) {
-    return [finaleEntry];
+/**
+ * Uniformly sample `count` phrases across a chronological slice, selecting the highest-scoring
+ * (emotional ！/？ punchline) phrase inside each story window while avoiding duplicate text.
+ */
+function samplePhrasesChronologically(
+  pool: MvPhraseCandidate[],
+  count: number
+): (MvPhraseCandidate | null)[] {
+  if (count <= 0) return [];
+  if (pool.length === 0) return Array.from({ length: count }, () => null);
+  if (pool.length === 1) return Array.from({ length: count }, () => pool[0]);
+
+  const usedTexts = new Set<string>();
+  const usedDialogues = new Set<number>();
+  const sampled: MvPhraseCandidate[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const winStart = Math.floor((i * pool.length) / count);
+    const winEnd = Math.max(winStart, Math.floor(((i + 1) * pool.length) / count) - 1);
+
+    let best: MvPhraseCandidate | null = null;
+    let bestScore = -Infinity;
+
+    for (let j = winStart; j <= winEnd && j < pool.length; j++) {
+      const c = pool[j];
+      const dupTextPenalty = usedTexts.has(c.text) ? -12 : 0;
+      const dupDlgPenalty = usedDialogues.has(c.dialogueIndex) ? -3.5 : 0;
+      const idealBonus = c.isIdeal ? 4.0 : 0;
+      const s = c.score + idealBonus + dupTextPenalty + dupDlgPenalty;
+      if (s > bestScore) {
+        bestScore = s;
+        best = c;
+      }
+    }
+
+    if (!best) {
+      const fallbackIdx = Math.min(pool.length - 1, winStart);
+      best = pool[fallbackIdx];
+    }
+
+    usedTexts.add(best.text);
+    usedDialogues.add(best.dialogueIndex);
+    sampled.push(best);
   }
 
-  // 2. Uniformly sample the remaining (cutCount - 1) cuts across [0 .. poolEnd] in strict story order
-  const bodyCount = cutCount - 1;
-  const poolEnd = Math.max(0, bestFinaleIdx - 1);
-  const sampled: MvDialogueEntry[] = [];
-
-  if (poolEnd === 0) {
-    for (let i = 0; i < bodyCount; i++) {
-      sampled.push(dialogueSource[0]);
-    }
-  } else {
-    for (let i = 0; i < bodyCount; i++) {
-      // Uniform spacing from index 0 up to poolEnd so opening, middle, and late acts are all covered
-      const ratio = bodyCount === 1 ? 0 : i / (bodyCount - 1);
-      const rawIdx = Math.round(ratio * poolEnd);
-      const clampedIdx = Math.max(0, Math.min(poolEnd, rawIdx));
-      sampled.push(dialogueSource[clampedIdx]);
-    }
-  }
-
-  // 3. Always lock the memorable finale line into the final cut before credits
-  sampled.push(finaleEntry);
   return sampled;
+}
+
+/**
+ * Sample `cutCount` MV phrases in chronological progression with a guaranteed
+ * emotional closing punchline on the final cut before credits.
+ */
+function samplePhrasesForShortMv(
+  pool: MvPhraseCandidate[],
+  cutCount: number,
+  totalDialogues: number
+): (MvPhraseCandidate | null)[] {
+  if (cutCount <= 0) return [];
+  const finalePick = pickFinalePhrase(pool, totalDialogues);
+  if (!finalePick) return Array.from({ length: cutCount }, () => null);
+  if (cutCount === 1) return [finalePick.candidate];
+
+  const bodyPool = pool.slice(0, Math.max(1, finalePick.index));
+  const bodySamples = samplePhrasesChronologically(bodyPool, cutCount - 1);
+  return [...bodySamples, finalePick.candidate];
 }
 
 /**
@@ -892,36 +1197,20 @@ export function buildMvPlan(
 
   const hasChars = characterSprites.length > 0;
 
-  // Helper: uniformly sample `count` items in chronological order from any non-empty dialogue slice
-  const sampleUniformSlice = (
-    pool: MvDialogueEntry[],
-    count: number
-  ): (MvDialogueEntry | null)[] => {
-    if (count <= 0) return [];
-    if (pool.length === 0) return Array.from({ length: count }, () => null);
-    if (pool.length === 1) return Array.from({ length: count }, () => pool[0]);
-    const out: MvDialogueEntry[] = [];
-    for (let i = 0; i < count; i++) {
-      const ratio = count === 1 ? 0 : i / (count - 1);
-      const idx = Math.max(0, Math.min(pool.length - 1, Math.round(ratio * (pool.length - 1))));
-      out.push(pool[idx]);
-    }
-    return out;
-  };
-
   // ===========================================================================
-  // 3. Build cut timeline slots (beatCount + phase + composition + dialogue)
+  // 3. Build cut timeline slots (beatCount + phase + composition + natural phrase)
   // ===========================================================================
   interface PlannedCutSlot {
     beatCount: 1 | 2 | 4 | 8;
     phase: MvPhase;
     composition: MvCutComposition;
     isFinaleCut: boolean;
-    dialogue: MvDialogueEntry | null;
+    phrase: MvPhraseCandidate | null;
     chronoRatio: number;
   }
 
   const plannedSlots: PlannedCutSlot[] = [];
+  let mvPhrasePool: MvPhraseCandidate[] = [];
 
   if (isFullVersion) {
     // -------------------------------------------------------------------------
@@ -977,7 +1266,7 @@ export function buildMvPlan(
                 ? 'interlude'
                 : 'char-lyric',
           isFinaleCut: false,
-          dialogue: null,
+          phrase: null,
           chronoRatio: 0,
         });
         rem -= step;
@@ -999,7 +1288,7 @@ export function buildMvPlan(
       phase: 'outro-finale',
       composition: hasChars ? 'char-lyric' : 'bg-lyric',
       isFinaleCut: true,
-      dialogue: null,
+      phrase: null,
       chronoRatio: 1,
     });
 
@@ -1047,53 +1336,43 @@ export function buildMvPlan(
       }
     });
 
-    // Assign scenario dialogues by act:
-    // - Finale line scored from the last ~25% of dialogueSource
-    // - Verse lyric cuts uniformly sample first half [0 .. splitIdx]
-    // - Chorus lyric cuts uniformly sample mid-to-late half [splitIdx+1 .. bestFinaleIdx-1]
-    if (dialogueSource.length > 0) {
-      const total = dialogueSource.length;
-      const finaleWindowSize = Math.max(2, Math.min(total, Math.max(3, Math.ceil(total * 0.25))));
-      const finaleWindowStart = Math.max(0, total - finaleWindowSize);
-      let bestFinaleIdx = total - 1;
-      let bestScore = -Infinity;
-      for (let i = finaleWindowStart; i < total; i++) {
-        const s = scoreFinaleDialogue(dialogueSource[i], total);
-        if (s >= bestScore) {
-          bestScore = s;
-          bestFinaleIdx = i;
-        }
-      }
-      const finaleEntry = dialogueSource[bestFinaleIdx];
+    // Assign natural 4–18 char scenario phrases by act (prioritizing ！/？ emotional lines):
+    // - Finale phrase scored from the last ~25% of the pool
+    // - Verse lyric cuts uniformly sample first half
+    // - Chorus lyric cuts uniformly sample mid-to-late half
+    const verseLyricSlots = plannedSlots.filter(
+      (s) => s.phase === 'verse' && s.composition !== 'char-only'
+    );
+    const chorusLyricSlots = plannedSlots.filter(
+      (s) => s.phase === 'chorus' && s.composition !== 'char-only'
+    );
+    const neededFullPhrases = verseLyricSlots.length + chorusLyricSlots.length + 1;
+    mvPhrasePool = buildMvPhrasePool(dialogueSource, neededFullPhrases);
 
-      const bodyPoolEnd = Math.max(0, bestFinaleIdx - 1);
-      const splitIdx = Math.max(0, Math.floor(bodyPoolEnd * 0.45));
-      const versePool = dialogueSource.slice(0, splitIdx + 1);
+    if (mvPhrasePool.length > 0) {
+      const finalePick = pickFinalePhrase(mvPhrasePool, dialogueSource.length);
+      const bestFinaleIdx = finalePick ? finalePick.index : mvPhrasePool.length - 1;
+      const finalePhrase = finalePick ? finalePick.candidate : mvPhrasePool[mvPhrasePool.length - 1];
+
+      const bodyPool = mvPhrasePool.slice(0, Math.max(1, bestFinaleIdx));
+      const splitIdx = Math.max(0, Math.floor((bodyPool.length - 1) * 0.45));
+      const versePool = bodyPool.slice(0, splitIdx + 1);
       const chorusPool =
-        splitIdx + 1 <= bodyPoolEnd
-          ? dialogueSource.slice(splitIdx + 1, bodyPoolEnd + 1)
-          : dialogueSource.slice(0, bodyPoolEnd + 1);
+        splitIdx + 1 < bodyPool.length ? bodyPool.slice(splitIdx + 1) : bodyPool;
 
-      const verseLyricSlots = plannedSlots.filter(
-        (s) => s.phase === 'verse' && s.composition !== 'char-only'
-      );
-      const chorusLyricSlots = plannedSlots.filter(
-        (s) => s.phase === 'chorus' && s.composition !== 'char-only'
-      );
-
-      const verseSamples = sampleUniformSlice(versePool, verseLyricSlots.length);
+      const verseSamples = samplePhrasesChronologically(versePool, verseLyricSlots.length);
       verseLyricSlots.forEach((slot, idx) => {
-        slot.dialogue = verseSamples[idx] || null;
+        slot.phrase = verseSamples[idx] || null;
       });
 
-      const chorusSamples = sampleUniformSlice(chorusPool, chorusLyricSlots.length);
+      const chorusSamples = samplePhrasesChronologically(chorusPool, chorusLyricSlots.length);
       chorusLyricSlots.forEach((slot, idx) => {
-        slot.dialogue = chorusSamples[idx] || null;
+        slot.phrase = chorusSamples[idx] || null;
       });
 
       const finaleSlot = plannedSlots[plannedSlots.length - 1];
       if (finaleSlot) {
-        finaleSlot.dialogue = finaleEntry;
+        finaleSlot.phrase = finalePhrase;
       }
     }
   } else {
@@ -1179,10 +1458,15 @@ export function buildMvPlan(
     compositions.forEach((c, idx) => {
       if (c !== 'char-only') lyricCutIndices.push(idx);
     });
-    const sampledLyricDialogues = sampleDialoguesForMv(dialogueSource, lyricCutIndices.length);
-    const dialogueByCutIndex = new Map<number, MvDialogueEntry | null>();
+    mvPhrasePool = buildMvPhrasePool(dialogueSource, lyricCutIndices.length);
+    const sampledLyricPhrases = samplePhrasesForShortMv(
+      mvPhrasePool,
+      lyricCutIndices.length,
+      dialogueSource.length
+    );
+    const phraseByCutIndex = new Map<number, MvPhraseCandidate | null>();
     lyricCutIndices.forEach((cutIdx, slotIdx) => {
-      dialogueByCutIndex.set(cutIdx, sampledLyricDialogues[slotIdx] || null);
+      phraseByCutIndex.set(cutIdx, sampledLyricPhrases[slotIdx] || null);
     });
 
     cutBeatsList.forEach((beatCount, idx) => {
@@ -1191,7 +1475,7 @@ export function buildMvPlan(
         phase: 'short',
         composition: compositions[idx],
         isFinaleCut: idx === cutBeatsList.length - 1,
-        dialogue: compositions[idx] !== 'char-only' ? dialogueByCutIndex.get(idx) || null : null,
+        phrase: compositions[idx] !== 'char-only' ? phraseByCutIndex.get(idx) || null : null,
         chronoRatio: cutBeatsList.length > 1 ? idx / (cutBeatsList.length - 1) : 1,
       });
     });
@@ -1273,11 +1557,14 @@ export function buildMvPlan(
             )
           ]
         : null;
-    const dlgItem = showLyric ? slot.dialogue : fallbackChronoDlg;
+    const activePhrase = showLyric ? slot.phrase : null;
+    const dlgSpeaker = activePhrase?.speaker || fallbackChronoDlg?.speaker || '';
+    const dlgColor = activePhrase?.color || fallbackChronoDlg?.color || '#facc15';
+    const dlgSceneUrl = activePhrase?.sceneUrl || fallbackChronoDlg?.sceneUrl || null;
 
     // Background selection: chronological scene, alternating if repeated
     let bgUrl =
-      dlgItem?.sceneUrl || (usedBgUrls.length > 0 ? usedBgUrls[idx % usedBgUrls.length] : '');
+      dlgSceneUrl || (usedBgUrls.length > 0 ? usedBgUrls[idx % usedBgUrls.length] : '');
     if (isIntro && usedBgUrls.length > 0) {
       bgUrl = usedBgUrls[idx % usedBgUrls.length];
     } else if (usedBgUrls.length > 1 && bgUrl === prevBgUrl && !isFinaleCut) {
@@ -1292,8 +1579,8 @@ export function buildMvPlan(
     let closeupScale = 1.0;
 
     if (showChar) {
-      if (dlgItem && !isIntro) {
-        const resolved = resolveCharacterConfig(dlgItem.speaker, config, allConfigs).charConfig;
+      if (dlgSpeaker && !isIntro) {
+        const resolved = resolveCharacterConfig(dlgSpeaker, config, allConfigs).charConfig;
         if (resolved?.avatarUrl) {
           selectedChar = resolved;
         }
@@ -1361,8 +1648,11 @@ export function buildMvPlan(
       }
     }
 
-    // Lyric style & placement
-    const style: MvLyricStyle = isFinaleCut
+    // Lyric text (complete natural sentence/phrase — never truncated mid-word)
+    const lyricText = showLyric && activePhrase ? activePhrase.text : '';
+
+    // Lyric style & placement (use vertical-cutin only for crisp <= 13 char phrases)
+    const rawStyle: MvLyricStyle = isFinaleCut
       ? 'slant-slam'
       : isVerse
         ? rng() < 0.45
@@ -1371,11 +1661,12 @@ export function buildMvPlan(
             ? 'vertical-cutin'
             : 'slant-slam'
         : lyricStyles[(idx + Math.floor(rng() * 2)) % lyricStyles.length];
-
-    const lyricText =
-      showLyric && dlgItem
-        ? excerptMvLyric(dlgItem.text, rng, style === 'vertical-cutin')
-        : '';
+    const style: MvLyricStyle =
+      rawStyle === 'vertical-cutin' && lyricText.length > 13
+        ? rng() < 0.5
+          ? 'slant-slam'
+          : 'fast-slide'
+        : rawStyle;
 
     let anchorX: 'left' | 'center' | 'right' = 'center';
     let anchorY: 'top' | 'center' | 'bottom' = 'center';
@@ -1484,12 +1775,12 @@ export function buildMvPlan(
             }
           : null,
       lyric:
-        showLyric && lyricText && dlgItem
+        showLyric && lyricText && activePhrase
           ? {
               text: lyricText,
-              speaker: dlgItem.speaker,
+              speaker: activePhrase.speaker,
               style,
-              accentColor: dlgItem.color,
+              accentColor: dlgColor,
               tiltDeg: isFinaleCut
                 ? -2
                 : style === 'slant-slam'
@@ -1508,9 +1799,9 @@ export function buildMvPlan(
     prevBgUrl = bgUrl;
   });
 
-  // 5. Ambient subtle flowing background text layer (scaled cleanly for both short & full-length durations)
+  // 5. Ambient subtle flowing background text layer (uses clean natural phrases, never truncated)
   const ambientTracks: EndingDialogueTrack[] = [];
-  if (dialogueSource.length > 0) {
+  if (mvPhrasePool.length > 0) {
     const ambientCount = isFullVersion
       ? Math.min(110, Math.max(32, Math.round(mainDurationSec / 1.9)))
       : Math.min(30, Math.max(12, Math.round(mainDurationSec / 1.5)));
@@ -1520,11 +1811,11 @@ export function buildMvPlan(
     for (let i = 0; i < ambientCount; i++) {
       const uniformRatio = ambientCount > 1 ? i / (ambientCount - 1) : 0;
       const srcIdx = Math.min(
-        dialogueSource.length - 1,
-        Math.round(uniformRatio * (dialogueSource.length - 1))
+        mvPhrasePool.length - 1,
+        Math.round(uniformRatio * (mvPhrasePool.length - 1))
       );
-      const src = dialogueSource[srcIdx];
-      const text = excerptDialogueText(src.text, rng);
+      const src = mvPhrasePool[srcIdx];
+      const text = src.text;
       if (!text) continue;
 
       const orientation: EndingTextOrientation = i % 2 === 0 ? 'horizontal' : 'vertical';
@@ -1555,10 +1846,18 @@ export function buildMvPlan(
     }
   }
 
+  const preloadBgSet = new Set<string>();
+  const preloadCharSet = new Set<string>();
   const preloadSet = new Set<string>();
-  usedBgUrls.forEach((u) => preloadSet.add(u));
+  usedBgUrls.forEach((u) => {
+    preloadBgSet.add(u);
+    preloadSet.add(u);
+  });
   characterSprites.forEach((c) => {
-    if (c.avatarUrl) preloadSet.add(c.avatarUrl);
+    if (c.avatarUrl) {
+      preloadCharSet.add(c.avatarUrl);
+      preloadSet.add(c.avatarUrl);
+    }
   });
 
   return {
@@ -1574,7 +1873,533 @@ export function buildMvPlan(
     ambientTracks,
     castNames,
     preloadUrls: Array.from(preloadSet),
+    preloadBgUrls: Array.from(preloadBgSet),
+    preloadCharUrls: Array.from(preloadCharSet),
   };
 }
+
+// =============================================================================
+// ULTRA-FAST FLASH TEASER MODE (duration <= 15s)
+// =============================================================================
+
+export type TeaserFlashFx = 'none' | 'white-flash' | 'black-frame';
+
+export type TeaserCharFraming =
+  | 'extreme-closeup'
+  | 'edge-left'
+  | 'edge-right'
+  | 'center-wide'
+  | 'slash-center';
+
+export type TeaserTextOrientation = 'horizontal' | 'vertical' | 'slanted';
+export type TeaserTextSizeMode = 'mega' | 'compact';
+
+export type TeaserCutKind =
+  | 'char-text'
+  | 'bg-text'
+  | 'pure-char'
+  | 'pure-bg'
+  | 'black-impact-text';
+
+export interface TeaserFlashCut {
+  id: string;
+  index: number;
+  startSec: number;
+  endSec: number;
+  kind: TeaserCutKind;
+  flashFx: TeaserFlashFx;
+  shakeAmp: number;
+  bgUrl: string;
+  bgScale: number;
+  bgTiltDeg: number;
+  bgBrightness: number;
+  character: {
+    key: string;
+    displayName: string;
+    avatarUrl: string;
+    color: string;
+    framing: TeaserCharFraming;
+    scale: number;
+  } | null;
+  textOverlay: {
+    text: string;
+    accentColor: string;
+    orientation: TeaserTextOrientation;
+    sizeMode: TeaserTextSizeMode;
+    tiltDeg: number;
+    anchorX: 'left' | 'center' | 'right';
+    anchorY: 'top' | 'center' | 'bottom';
+  } | null;
+}
+
+export interface TeaserFlashPlan {
+  totalDurationSec: number;
+  isAvantMode: boolean;
+  introEndSec: number;
+  creditsStartSec: number;
+  fadeOutDurationSec: number;
+  bpm: number | null;
+  title: string;
+  subtitle?: string;
+  introBgUrl: string;
+  cuts: TeaserFlashCut[];
+  castNames: string[];
+  preloadUrls: string[];
+  preloadBgUrls: string[];
+  preloadCharUrls: string[];
+}
+
+/**
+ * Extract ultra-punchy 4–10 char natural sentence/phrase candidates for <=15s flash teasers.
+ * Strictly avoids mid-word truncation; widens only if scenario lacks short natural phrases.
+ */
+function buildTeaserPhrasePool(dialogueSource: MvDialogueEntry[]): MvPhraseCandidate[] {
+  const shortIdeal: MvPhraseCandidate[] = [];
+  const mediumIdeal: MvPhraseCandidate[] = [];
+
+  dialogueSource.forEach((entry) => {
+    const phrases = extractNaturalPhrasesFromDialogue(entry.text);
+    phrases.forEach((p, pIdx) => {
+      if (isBackchannelOrFiller(p.text)) return;
+      const candidate: MvPhraseCandidate = {
+        dialogueIndex: entry.index,
+        phraseOrder: pIdx,
+        speaker: entry.speaker,
+        text: p.text,
+        color: entry.color,
+        sceneUrl: entry.sceneUrl,
+        score: scoreMvPhrase(p.text, p.isSentence) + (p.text.length <= 10 ? 3.0 : 0),
+        isIdeal: p.text.length >= 4 && p.text.length <= 10,
+      };
+      if (p.text.length >= 4 && p.text.length <= 10) {
+        shortIdeal.push(candidate);
+      } else if (p.text.length >= 4 && p.text.length <= 16) {
+        mediumIdeal.push(candidate);
+      }
+    });
+  });
+
+  if (shortIdeal.length >= 6) {
+    return shortIdeal;
+  }
+
+  const combined = [...shortIdeal, ...mediumIdeal];
+  if (combined.length > 0) {
+    combined.sort((a, b) =>
+      a.dialogueIndex !== b.dialogueIndex
+        ? a.dialogueIndex - b.dialogueIndex
+        : a.phraseOrder - b.phraseOrder
+    );
+    return combined;
+  }
+
+  // Fallback to shortest intact original dialogues (zero substring truncation)
+  return buildMvPhrasePool(dialogueSource, Math.min(8, dialogueSource.length));
+}
+
+/**
+ * Build a <=15s Ultra-Fast Flash Teaser plan:
+ * - 0%–15% (~1.5–2.2s): Dramatic Opening Hook (BG + giant Work Title slam)
+ * - 15%–80%: Machine-gun 0.15s–0.35s (or BPM 1/2 & 1/4 beat) flash cuts
+ * - 80%–100% (final 2–3s): White-flash dead stop -> sharp Credits
+ */
+export function buildTeaserFlashPlan(
+  scenario: ParsedScenario,
+  config: ScenarioConfig,
+  allConfigs: Record<string, ScenarioConfig> | undefined,
+  requestedDurationSec: number,
+  requestedBpm?: number | null
+): TeaserFlashPlan {
+  // Enforce 5s minimum duration whenever a numeric duration <= 5 is requested
+  const totalDurationSec = Number.isFinite(requestedDurationSec)
+    ? Math.max(5, Math.min(15, requestedDurationSec))
+    : 12;
+
+  // Exception rule for Avant / Cold Open (duration <= 8s): omit all end credits
+  const isAvantMode = totalDurationSec <= 8;
+
+  const bpm =
+    requestedBpm && Number.isFinite(requestedBpm) && requestedBpm > 0
+      ? Math.max(40, Math.min(300, requestedBpm))
+      : null;
+
+  // Phase boundaries:
+  // - Avant (<= 8s): compact opening slam + flash montage right up to a crisp 0.4s white-flash blackout (no credits)
+  // - Standard Teaser (9–15s): Opening ~15% (1.4–2.2s) + Flash (15%–80%) + Credits ~20% (2.0–3.0s)
+  const introEndSec = isAvantMode
+    ? Number(Math.max(0.95, Math.min(1.45, totalDurationSec * 0.22)).toFixed(3))
+    : Number(Math.max(1.0, Math.min(2.2, totalDurationSec * 0.15)).toFixed(3));
+  const creditsDurationSec = isAvantMode
+    ? 0.4
+    : Number(Math.max(1.8, Math.min(3.0, totalDurationSec * 0.2)).toFixed(3));
+  const creditsStartSec = Number(
+    Math.max(introEndSec + 1.2, totalDurationSec - creditsDurationSec).toFixed(3)
+  );
+  const fadeOutDurationSec = isAvantMode ? 0 : Math.min(0.45, creditsDurationSec * 0.22);
+
+  const rng = createSeededRng(
+    `TEASER::${isAvantMode ? 'AVANT' : 'STD'}::${totalDurationSec}::${bpm ?? 'FREE'}::${scenario.id}::${scenario.title}::${scenario.items.length}`
+  );
+
+  // 1. Collect backgrounds & non-narration dialogues
+  const usedBgUrls: string[] = [];
+  const pushUniqueBg = (url: string | null | undefined) => {
+    if (!url) return;
+    if (!usedBgUrls.includes(url)) usedBgUrls.push(url);
+  };
+
+  let activeSceneUrl: string | null = config.scenes?.['標準'] || null;
+  const dialogueSource: MvDialogueEntry[] = [];
+
+  for (const item of scenario.items) {
+    if (item.type === 'scene-change' && item.sceneName) {
+      const resolvedUrl = resolveSceneUrl(item.sceneName, config, allConfigs);
+      if (resolvedUrl) {
+        activeSceneUrl = resolvedUrl;
+        pushUniqueBg(resolvedUrl);
+      }
+      continue;
+    }
+    if (item.type === 'dialogue') {
+      if (activeSceneUrl) pushUniqueBg(activeSceneUrl);
+      if (!item.speaker || !item.speaker.trim()) continue;
+      if (!item.text || !item.text.trim()) continue;
+      const { charConfig } = resolveCharacterConfig(item.speaker, config, allConfigs);
+      dialogueSource.push({
+        index: dialogueSource.length,
+        speaker: item.speaker.trim(),
+        text: item.text.trim(),
+        color: charConfig?.color || '#facc15',
+        sceneUrl: activeSceneUrl,
+      });
+    }
+  }
+
+  if (usedBgUrls.length === 0) {
+    pushUniqueBg(config.scenes?.['標準']);
+    if (usedBgUrls.length === 0 && config.scenes) {
+      pushUniqueBg(Object.values(config.scenes).find(Boolean));
+    }
+  }
+
+  // 2. Collect deduplicated cast names & character portraits
+  const castNames: string[] = [];
+  const castSet = new Set<string>();
+  const characterSprites: CharacterConfig[] = [];
+  const spriteKeySet = new Set<string>();
+
+  const registerCharacterName = (rawName: string) => {
+    const trimmed = rawName.trim();
+    if (!trimmed || trimmed === 'なし' || trimmed === '無し') return;
+    const { cleanName, charConfig } = resolveCharacterConfig(trimmed, config, allConfigs);
+    const displayLabel = charConfig?.displayName || cleanName || trimmed;
+    if (displayLabel && !castSet.has(displayLabel)) {
+      castSet.add(displayLabel);
+      castNames.push(displayLabel);
+    }
+    if (charConfig?.avatarUrl) {
+      const spriteId = `${charConfig.key}::${charConfig.avatarUrl}`;
+      if (!spriteKeySet.has(spriteId)) {
+        spriteKeySet.add(spriteId);
+        characterSprites.push(charConfig);
+      }
+    }
+  };
+
+  if (scenario.initialCharacters) {
+    scenario.initialCharacters.forEach(registerCharacterName);
+  }
+  scenario.items.forEach((item) => {
+    if (item.type === 'characters-change' && item.characters) {
+      item.characters.forEach(registerCharacterName);
+    }
+    if (item.speaker) {
+      registerCharacterName(item.speaker);
+    }
+  });
+
+  const hasChars = characterSprites.length > 0;
+  const phrasePool = buildTeaserPhrasePool(dialogueSource);
+
+  // 3. Slice the middle flash montage (introEndSec .. creditsStartSec) into 0.15s–0.35s (or BPM 1/2 & 1/4 beat) cuts
+  const flashSpanSec = Math.max(0.8, creditsStartSec - introEndSec);
+  const cutWindows: { startSec: number; endSec: number }[] = [];
+  let cursor = introEndSec;
+
+  while (cursor < creditsStartSec - 0.08) {
+    const progressInFlash = clamp01Ratio((cursor - introEndSec) / flashSpanSec);
+    let stepSec: number;
+
+    if (bpm !== null) {
+      const beatSec = 60 / bpm;
+      const halfBeat = beatSec * 0.5;
+      const quarterBeat = beatSec * 0.25;
+      // Pick 1/2-beat or 1/4-beat within crisp teaser energy, accelerating into the final third
+      if (halfBeat > 0.38) {
+        stepSec = Math.max(0.14, quarterBeat);
+      } else if (quarterBeat < 0.12) {
+        stepSec = progressInFlash > 0.68 && rng() < 0.35 ? Math.max(0.13, quarterBeat) : halfBeat;
+      } else {
+        const useQuarter = progressInFlash > 0.55 ? rng() < 0.55 : rng() < 0.28;
+        stepSec = useQuarter ? quarterBeat : halfBeat;
+      }
+    } else {
+      // Rhythmic acceleration: 0.23–0.35s early -> 0.15–0.24s rapid burst into climax
+      const minStep = progressInFlash > 0.55 ? 0.15 : 0.21;
+      const maxStep = progressInFlash > 0.55 ? 0.24 : 0.35;
+      stepSec = minStep + rng() * (maxStep - minStep);
+    }
+
+    const nextEnd = Math.min(creditsStartSec, cursor + stepSec);
+    // Avoid leaving a microscopic < 0.11s sliver at the end
+    const finalEnd = creditsStartSec - nextEnd < 0.11 ? creditsStartSec : nextEnd;
+    cutWindows.push({ startSec: cursor, endSec: finalEnd });
+    cursor = finalEnd;
+  }
+
+  // Sample chronological phrases for text-bearing cuts
+  const sampledPhrases = samplePhrasesChronologically(
+    phrasePool,
+    Math.max(1, cutWindows.length)
+  );
+
+  const charFramings: TeaserCharFraming[] = [
+    'extreme-closeup',
+    'edge-left',
+    'edge-right',
+    'center-wide',
+    'slash-center',
+  ];
+
+  const cuts: TeaserFlashCut[] = [];
+  let prevBgUrl: string | null = null;
+  let prevCharIdx = -1;
+  let prevFraming: TeaserCharFraming | null = null;
+  let prevKind: TeaserCutKind | null = null;
+
+  cutWindows.forEach((win, idx) => {
+    const isLastFlashCut = idx === cutWindows.length - 1;
+    const phrase = sampledPhrases[idx] || null;
+    const hasPhrase = Boolean(phrase && phrase.text);
+
+    // Choose cut kind with high visual contrast so consecutive cuts pop dramatically
+    let kind: TeaserCutKind;
+    if (isLastFlashCut && hasPhrase) {
+      kind = hasChars ? 'char-text' : 'black-impact-text';
+    } else {
+      const r = rng();
+      if (!hasChars) {
+        kind = hasPhrase
+          ? r < 0.5
+            ? 'bg-text'
+            : r < 0.78
+              ? 'black-impact-text'
+              : 'pure-bg'
+          : 'pure-bg';
+      } else if (prevKind === 'black-impact-text') {
+        kind = r < 0.55 ? 'pure-char' : 'char-text';
+      } else if (prevKind === 'pure-char' || prevKind === 'pure-bg') {
+        kind = hasPhrase ? (r < 0.5 ? 'char-text' : r < 0.8 ? 'bg-text' : 'black-impact-text') : 'pure-char';
+      } else if (r < 0.34 && hasPhrase) {
+        kind = 'char-text';
+      } else if (r < 0.56) {
+        kind = 'pure-char';
+      } else if (r < 0.74 && hasPhrase) {
+        kind = 'bg-text';
+      } else if (r < 0.88 && hasPhrase) {
+        kind = 'black-impact-text';
+      } else {
+        kind = 'pure-bg';
+      }
+    }
+    prevKind = kind;
+
+    // Background selection (always try to switch background from previous cut)
+    let bgUrl =
+      phrase?.sceneUrl || (usedBgUrls.length > 0 ? usedBgUrls[idx % usedBgUrls.length] : '');
+    if (usedBgUrls.length > 1 && bgUrl === prevBgUrl) {
+      const curIdx = usedBgUrls.indexOf(bgUrl);
+      bgUrl = usedBgUrls[(curIdx + 1 + (idx % (usedBgUrls.length - 1))) % usedBgUrls.length];
+    }
+    prevBgUrl = bgUrl;
+
+    // Extreme scale contrast (alternating tight zoom vs wide pull)
+    const isTightZoom = idx % 2 === 0;
+    const bgScale = isTightZoom
+      ? Number((1.24 + rng() * 0.22).toFixed(2))
+      : Number((1.02 + rng() * 0.06).toFixed(2));
+    const bgTiltDeg = rng() < 0.45 ? Number(((rng() - 0.5) * 4.5).toFixed(1)) : 0;
+    const bgBrightness = kind === 'pure-bg' ? 0.92 : kind === 'bg-text' ? 0.68 : 0.74;
+
+    // Character selection & extreme framing
+    const showChar = kind === 'char-text' || kind === 'pure-char';
+    let charData: TeaserFlashCut['character'] = null;
+    if (showChar && hasChars) {
+      let chosen: CharacterConfig | null = null;
+      if (phrase) {
+        const resolved = resolveCharacterConfig(phrase.speaker, config, allConfigs).charConfig;
+        if (resolved?.avatarUrl && (characterSprites.length === 1 || rng() < 0.65)) {
+          chosen = resolved;
+        }
+      }
+      if (!chosen) {
+        const nextIdx = (prevCharIdx + 1) % characterSprites.length;
+        chosen = characterSprites[nextIdx];
+        prevCharIdx = nextIdx;
+      }
+
+      const framingCandidates = charFramings.filter((f) => f !== prevFraming);
+      const framing = isLastFlashCut
+        ? 'extreme-closeup'
+        : framingCandidates[Math.floor(rng() * framingCandidates.length)];
+      prevFraming = framing;
+
+      const scale =
+        framing === 'extreme-closeup'
+          ? Number((1.75 + rng() * 0.45).toFixed(2))
+          : framing === 'center-wide'
+            ? Number((0.92 + rng() * 0.14).toFixed(2))
+            : Number((1.22 + rng() * 0.34).toFixed(2));
+
+      charData = {
+        key: chosen.key,
+        displayName: chosen.displayName,
+        avatarUrl: chosen.avatarUrl,
+        color: chosen.color,
+        framing,
+        scale,
+      };
+    }
+
+    // Text overlay (4–10 char punchy phrase, mixed horizontal / vertical / slanted + mega vs compact)
+    const showText =
+      (kind === 'char-text' || kind === 'bg-text' || kind === 'black-impact-text') &&
+      Boolean(phrase?.text);
+    let textOverlay: TeaserFlashCut['textOverlay'] = null;
+    if (showText && phrase) {
+      const canVertical = phrase.text.length <= 10;
+      const orientRoll = rng();
+      const orientation: TeaserTextOrientation = isLastFlashCut
+        ? 'slanted'
+        : canVertical && orientRoll < 0.34
+          ? 'vertical'
+          : orientRoll < 0.68
+            ? 'slanted'
+            : 'horizontal';
+
+      // Alternate mega giant typography with tight compact graphic bars for stark rhythm contrast
+      const sizeMode: TeaserTextSizeMode =
+        isLastFlashCut || kind === 'black-impact-text'
+          ? 'mega'
+          : rng() < 0.66
+            ? 'mega'
+            : 'compact';
+
+      const tiltDeg =
+        orientation === 'slanted'
+          ? rng() < 0.5
+            ? -6
+            : 5
+          : 0;
+
+      let anchorX: 'left' | 'center' | 'right' = 'center';
+      let anchorY: 'top' | 'center' | 'bottom' = 'center';
+      if (charData?.framing === 'edge-left') {
+        anchorX = 'right';
+        anchorY = rng() < 0.5 ? 'center' : 'bottom';
+      } else if (charData?.framing === 'edge-right') {
+        anchorX = 'left';
+        anchorY = rng() < 0.5 ? 'center' : 'top';
+      } else if (sizeMode === 'compact') {
+        anchorX = rng() < 0.33 ? 'left' : rng() < 0.66 ? 'right' : 'center';
+        anchorY = rng() < 0.5 ? 'top' : 'bottom';
+      }
+
+      textOverlay = {
+        text: phrase.text,
+        accentColor: phrase.color,
+        orientation,
+        sizeMode,
+        tiltDeg,
+        anchorX,
+        anchorY,
+      };
+    }
+
+    // Flash FX (0.05s white flash or black impact frame) + light instantaneous camera shake
+    let flashFx: TeaserFlashFx = 'none';
+    const fxRoll = rng();
+    if (idx === 0 || isLastFlashCut) {
+      flashFx = 'white-flash';
+    } else if (fxRoll < 0.32) {
+      flashFx = 'white-flash';
+    } else if (fxRoll < 0.52) {
+      flashFx = 'black-frame';
+    }
+
+    const shakeAmp =
+      isLastFlashCut
+        ? 14
+        : flashFx === 'white-flash' || rng() < 0.48
+          ? Math.round(6 + rng() * 8)
+          : 0;
+
+    cuts.push({
+      id: `teaser-cut-${idx}`,
+      index: idx,
+      startSec: win.startSec,
+      endSec: win.endSec,
+      kind,
+      flashFx,
+      shakeAmp,
+      bgUrl,
+      bgScale,
+      bgTiltDeg,
+      bgBrightness,
+      character: charData,
+      textOverlay,
+    });
+  });
+
+  const workTitle = scenario.title?.trim() || config.name || 'VisuNov';
+  const workSubtitle =
+    config.name && scenario.title && config.name !== scenario.title ? config.name : undefined;
+
+  const preloadBgSet = new Set<string>();
+  const preloadCharSet = new Set<string>();
+  const preloadSet = new Set<string>();
+  usedBgUrls.forEach((u) => {
+    preloadBgSet.add(u);
+    preloadSet.add(u);
+  });
+  characterSprites.forEach((c) => {
+    if (c.avatarUrl) {
+      preloadCharSet.add(c.avatarUrl);
+      preloadSet.add(c.avatarUrl);
+    }
+  });
+
+  return {
+    totalDurationSec,
+    isAvantMode,
+    introEndSec,
+    creditsStartSec,
+    fadeOutDurationSec,
+    bpm,
+    title: workTitle,
+    subtitle: workSubtitle,
+    introBgUrl: usedBgUrls[0] || '',
+    cuts,
+    castNames: isAvantMode ? [] : castNames,
+    preloadUrls: Array.from(preloadSet),
+    preloadBgUrls: Array.from(preloadBgSet),
+    preloadCharUrls: Array.from(preloadCharSet),
+  };
+}
+
+function clamp01Ratio(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
 
 

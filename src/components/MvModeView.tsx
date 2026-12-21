@@ -13,6 +13,12 @@ import {
   MvBgTransition,
   MvPhase,
 } from '../utils/endingDirector';
+import {
+  CHARACTER_OPTIMIZE_OPTIONS,
+  getCachedOptimizedImageUrl,
+  preloadImageBatch,
+  SCENE_OPTIMIZE_OPTIONS,
+} from '../utils/imageOptimizer';
 
 interface MvModeViewProps {
   scenario: ParsedScenario;
@@ -179,6 +185,8 @@ export default function MvModeView({
   const [isReady, setIsReady] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [resolvedBgUrls, setResolvedBgUrls] = useState<Record<string, string>>({});
+  const [resolvedCharUrls, setResolvedCharUrls] = useState<Record<string, string>>({});
   const finishedSignaledRef = useRef(false);
   const startPerfTimeRef = useRef<number | null>(null);
 
@@ -193,7 +201,7 @@ export default function MvModeView({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  // Preload all scenario backgrounds & portraits before starting the absolute beat clock
+  // Preload, optimize, and decode ALL scenario backgrounds & portraits before starting the absolute beat clock
   useEffect(() => {
     let cancelled = false;
     finishedSignaledRef.current = false;
@@ -202,46 +210,65 @@ export default function MvModeView({
       window.__STORY_FINISHED__ = false;
     }
     setElapsedSec(0);
+    setFailedImages({});
     setIsReady(false);
 
-    const urls = plan.preloadUrls;
-    if (urls.length === 0) {
-      setIsReady(true);
-      return;
-    }
+    const bgUrls = plan.preloadBgUrls;
+    const charUrls = plan.preloadCharUrls;
 
-    const maxWaitTimer = window.setTimeout(() => {
-      if (!cancelled) setIsReady(true);
-    }, 2500);
+    const fontsReadyPromise =
+      typeof document !== 'undefined' && document.fonts?.ready
+        ? Promise.race([
+            document.fonts.ready.then(() => {}),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+          ])
+        : Promise.resolve();
 
-    const preloadOne = (url: string) =>
-      new Promise<void>((resolve) => {
-        const img = new Image();
-        img.referrerPolicy = 'no-referrer';
-        const done = () => resolve();
-        img.onload = () => {
-          if (typeof img.decode === 'function') {
-            img.decode().then(done).catch(done);
-          } else {
-            done();
-          }
-        };
-        img.onerror = done;
-        img.src = url;
-      });
+    const bgPreloadPromise = preloadImageBatch(
+      bgUrls.map((url) => ({ url, options: SCENE_OPTIMIZE_OPTIONS })),
+      20000
+    );
+    const charPreloadPromise = preloadImageBatch(
+      charUrls.map((url) => ({ url, options: CHARACTER_OPTIMIZE_OPTIONS })),
+      20000
+    );
 
-    Promise.all(urls.map(preloadOne)).then(() => {
-      if (!cancelled) {
-        window.clearTimeout(maxWaitTimer);
+    Promise.all([bgPreloadPromise, charPreloadPromise, fontsReadyPromise]).then(
+      ([bgMap, charMap]) => {
+        if (cancelled) return;
+        setResolvedBgUrls(bgMap);
+        setResolvedCharUrls(charMap);
         setIsReady(true);
       }
-    });
+    );
 
     return () => {
       cancelled = true;
-      window.clearTimeout(maxWaitTimer);
     };
   }, [plan]);
+
+  const getBgDisplayUrl = (rawUrl: string) =>
+    resolvedBgUrls[rawUrl] ||
+    getCachedOptimizedImageUrl(rawUrl, SCENE_OPTIMIZE_OPTIONS) ||
+    rawUrl;
+
+  const getCharDisplayUrl = (rawUrl: string) =>
+    resolvedCharUrls[rawUrl] ||
+    getCachedOptimizedImageUrl(rawUrl, CHARACTER_OPTIMIZE_OPTIONS) ||
+    rawUrl;
+
+  const warmAssetUrls = useMemo(() => {
+    const set = new Set<string>();
+    plan.preloadBgUrls.forEach((u) => {
+      const resolved = resolvedBgUrls[u] || getCachedOptimizedImageUrl(u, SCENE_OPTIMIZE_OPTIONS) || u;
+      if (resolved) set.add(resolved);
+    });
+    plan.preloadCharUrls.forEach((u) => {
+      const resolved = resolvedCharUrls[u] || getCachedOptimizedImageUrl(u, CHARACTER_OPTIMIZE_OPTIONS) || u;
+      if (resolved) set.add(resolved);
+    });
+    return Array.from(set);
+  }, [plan.preloadBgUrls, plan.preloadCharUrls, resolvedBgUrls, resolvedCharUrls]);
 
   // Master absolute-time timeline anchored directly to performance.now() (zero BPM drift)
   useEffect(() => {
@@ -648,9 +675,11 @@ export default function MvModeView({
           >
             {!failedImages[char.avatarUrl] ? (
               <img
-                src={char.avatarUrl}
+                src={getCharDisplayUrl(char.avatarUrl)}
                 alt={char.displayName}
                 referrerPolicy="no-referrer"
+                decoding="sync"
+                loading="eager"
                 onError={() =>
                   setFailedImages((prev) => ({
                     ...prev,
@@ -747,14 +776,18 @@ export default function MvModeView({
               fontSize: isBgHero
                 ? text.length <= 4
                   ? 'clamp(56px, 10.5vw, 132px)'
-                  : text.length <= 7
-                    ? 'clamp(44px, 7.8vw, 96px)'
-                    : 'clamp(34px, 5.8vw, 72px)'
+                  : text.length <= 8
+                    ? 'clamp(44px, 7.6vw, 94px)'
+                    : text.length <= 13
+                      ? 'clamp(34px, 5.4vw, 68px)'
+                      : 'clamp(24px, 4vw, 50px)'
                 : text.length <= 4
                   ? 'clamp(46px, 8.5vw, 108px)'
-                  : text.length <= 7
-                    ? 'clamp(36px, 6.2vw, 78px)'
-                    : 'clamp(28px, 4.8vw, 60px)',
+                  : text.length <= 8
+                    ? 'clamp(36px, 6vw, 76px)'
+                    : text.length <= 13
+                      ? 'clamp(28px, 4.5vw, 56px)'
+                      : 'clamp(22px, 3.6vw, 44px)',
               lineHeight: 1.08,
               letterSpacing: '0.08em',
               maxHeight: '82vh',
@@ -785,6 +818,22 @@ export default function MvModeView({
           : anchorX === 'right'
             ? 'right-[6vw] text-right items-end'
             : 'left-1/2 -translate-x-1/2 text-center items-center';
+      const slideFontSize = isBgHero
+        ? text.length <= 7
+          ? 'clamp(42px, 8vw, 108px)'
+          : text.length <= 13
+            ? 'clamp(32px, 5.8vw, 78px)'
+            : text.length <= 18
+              ? 'clamp(24px, 4.4vw, 60px)'
+              : 'clamp(20px, 3.5vw, 46px)'
+        : text.length <= 7
+          ? 'clamp(34px, 6.2vw, 82px)'
+          : text.length <= 13
+            ? 'clamp(26px, 4.6vw, 62px)'
+            : text.length <= 18
+              ? 'clamp(22px, 3.8vw, 50px)'
+              : 'clamp(18px, 3vw, 40px)';
+      const slideWrapClass = text.length <= 14 ? 'whitespace-nowrap' : 'whitespace-normal';
 
       return (
         <div
@@ -795,25 +844,20 @@ export default function MvModeView({
             transform: `${anchorX === 'center' ? 'translateX(-50%) ' : ''}translate3d(${offsetVw}vw, -50%, 0)`,
           }}
         >
-          <div className="relative inline-block px-5 py-2">
+          <div className="relative inline-block px-5 py-2 max-w-[86vw]">
             <div
               className="absolute inset-0 -skew-x-12 bg-black/80 border-l-4"
               style={{ borderColor: accentColor }}
             />
             <span
-              className="relative block text-white whitespace-nowrap"
+              className={`relative block text-white ${slideWrapClass}`}
               style={{
                 fontFamily: MV_SANS_FONT_FAMILY,
                 fontWeight: 900,
-                fontSize: isBgHero
-                  ? text.length <= 7
-                    ? 'clamp(42px, 8vw, 108px)'
-                    : 'clamp(32px, 5.8vw, 78px)'
-                  : text.length <= 7
-                    ? 'clamp(34px, 6.2vw, 82px)'
-                    : 'clamp(26px, 4.6vw, 62px)',
-                lineHeight: 1.12,
+                fontSize: slideFontSize,
+                lineHeight: 1.15,
                 letterSpacing: '0.04em',
+                textWrap: 'balance',
                 textShadow: '0 4px 16px rgba(0,0,0,0.9)',
               }}
             >
@@ -848,10 +892,19 @@ export default function MvModeView({
     const slamFontSize = isBgHero
       ? text.length <= 7
         ? 'clamp(50px, 9.5vw, 124px)'
-        : 'clamp(34px, 6.6vw, 88px)'
+        : text.length <= 13
+          ? 'clamp(34px, 6.4vw, 86px)'
+          : text.length <= 18
+            ? 'clamp(26px, 4.6vw, 64px)'
+            : 'clamp(20px, 3.6vw, 48px)'
       : text.length <= 7
         ? 'clamp(42px, 8vw, 102px)'
-        : 'clamp(30px, 5.6vw, 76px)';
+        : text.length <= 13
+          ? 'clamp(30px, 5.4vw, 74px)'
+          : text.length <= 18
+            ? 'clamp(24px, 4.2vw, 56px)'
+            : 'clamp(19px, 3.2vw, 42px)';
+    const slamWrapClass = text.length <= 14 ? 'whitespace-nowrap' : 'whitespace-normal';
 
     return (
       <div
@@ -864,7 +917,7 @@ export default function MvModeView({
           transformOrigin: 'center center',
         }}
       >
-        <div className="relative inline-block px-5 py-2">
+        <div className="relative inline-block px-5 py-2 max-w-[86vw]">
           {cut.isFinaleCut && (
             <div
               className="absolute inset-0 -skew-x-6 bg-black/68 border-y-2"
@@ -874,13 +927,14 @@ export default function MvModeView({
           {localT < 0.12 && (
             <span
               aria-hidden="true"
-              className="absolute inset-0 flex items-center justify-center select-none pointer-events-none whitespace-nowrap"
+              className={`absolute inset-0 flex items-center justify-center select-none pointer-events-none px-5 py-2 ${slamWrapClass}`}
               style={{
                 fontFamily: MV_SANS_FONT_FAMILY,
                 fontWeight: 900,
                 fontSize: slamFontSize,
-                lineHeight: 1.1,
+                lineHeight: 1.12,
                 letterSpacing: '0.03em',
+                textWrap: 'balance',
                 color: accentColor,
                 opacity: (1 - p) * 0.78,
                 transform: `translate3d(${(1 - p) * 14}px, ${(1 - p) * -8}px, 0)`,
@@ -890,13 +944,14 @@ export default function MvModeView({
             </span>
           )}
           <span
-            className="relative block text-white whitespace-nowrap"
+            className={`relative block text-white ${slamWrapClass}`}
             style={{
               fontFamily: MV_SANS_FONT_FAMILY,
               fontWeight: 900,
               fontSize: slamFontSize,
-              lineHeight: 1.1,
+              lineHeight: 1.12,
               letterSpacing: '0.03em',
+              textWrap: 'balance',
               textShadow:
                 '0 5px 0 rgba(0,0,0,0.95), 0 10px 30px rgba(0,0,0,0.88), -2px -2px 0 rgba(0,0,0,0.82)',
               WebkitTextStroke: '1.5px rgba(0,0,0,0.78)',
@@ -925,6 +980,28 @@ export default function MvModeView({
       className="fixed inset-0 z-50 w-[100vw] h-[100vh] overflow-hidden bg-black text-white select-none"
       style={{ fontFamily: MV_SANS_FONT_FAMILY }}
     >
+      {/* Keep all preloaded bitmaps resident in the compositor so 2-beat MV cuts paint in 0ms */}
+      {isReady && warmAssetUrls.length > 0 && (
+        <div
+          aria-hidden="true"
+          className="fixed top-0 left-0 w-px h-px overflow-hidden pointer-events-none z-0"
+          style={{ opacity: 0.001 }}
+        >
+          {warmAssetUrls.map((url) => (
+            <img
+              key={url}
+              src={url}
+              alt=""
+              referrerPolicy="no-referrer"
+              decoding="sync"
+              loading="eager"
+              width={1}
+              height={1}
+            />
+          ))}
+        </div>
+      )}
+
       {/* PHASE 1: BPM-Synced Kinetic MV Stage */}
       {inMainPhase && activeCut && (
         <div
@@ -939,9 +1016,11 @@ export default function MvModeView({
             {showPrevBg && activeCut.prevBgUrl && !failedImages[activeCut.prevBgUrl] && (
               <div className="absolute inset-0">
                 <img
-                  src={activeCut.prevBgUrl}
+                  src={getBgDisplayUrl(activeCut.prevBgUrl)}
                   alt=""
                   referrerPolicy="no-referrer"
+                  decoding="sync"
+                  loading="eager"
                   className="w-full h-full object-cover scale-110 brightness-75"
                 />
               </div>
@@ -963,9 +1042,11 @@ export default function MvModeView({
               >
                 {activeCut.bgUrl && !failedImages[activeCut.bgUrl] ? (
                   <img
-                    src={activeCut.bgUrl}
+                    src={getBgDisplayUrl(activeCut.bgUrl)}
                     alt=""
                     referrerPolicy="no-referrer"
+                    decoding="sync"
+                    loading="eager"
                     onError={() =>
                       setFailedImages((prev) => ({ ...prev, [activeCut.bgUrl]: true }))
                     }
