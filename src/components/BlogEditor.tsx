@@ -144,7 +144,7 @@ export default function BlogEditor({
                             </label>
                             <label
                               className="flex items-center gap-1 pl-1 text-[11px] font-semibold text-zinc-600 whitespace-nowrap"
-                              title="8秒以下=アバン（クレジット省略・最短5秒）/ 9〜15秒=超高速フラッシュ / 16〜60秒=通常ED（BPM入力でMV）/ 61秒以上=フルMV（空欄時はBPM128）"
+                              title="8秒以下=アバン（キャスト省略・ラストに制作・著作 Towaz スラムイン・最短5秒）/ 9〜15秒=超高速フラッシュ / 16〜60秒=通常ED（BPM入力でMV）/ 61秒以上=フルMV（空欄時はBPM128）"
                             >
                               <span className="text-[10px] font-mono text-zinc-500">BPM</span>
                               <input
@@ -171,7 +171,7 @@ export default function BlogEditor({
                               id={`btn-test-ending-${scenario.id}`}
                               title={
                                 isAvantTier
-                                  ? `${safeDuration}秒のアバン用フラッシュ（8秒以下はクレジット省略・最短5秒）をテスト再生します`
+                                  ? `${safeDuration}秒のアバン用フラッシュ（ラストに「制作・著作 Towaz」スラムイン・最短5秒）をテスト再生します`
                                   : isTeaserTier
                                     ? safeBpm !== null
                                       ? `${safeDuration}秒・BPM ${safeBpm}同期の超高速フラッシュモードをテスト再生します`

@@ -49,6 +49,37 @@ function easeInOutCubic(t: number): number {
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
+/** Exact evaluation of CSS cubic-bezier(0.16, 1, 0.3, 1) for absolute-time slam animation */
+function cubicBezierSlamOut(xInput: number): number {
+  const x = clamp01(xInput);
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const x1 = 0.16;
+  const x2 = 0.3;
+  // Solve B_x(u) = x via bracketed Newton-Raphson for monotone cubic curve
+  let lo = 0;
+  let hi = 1;
+  let u = x;
+  for (let i = 0; i < 8; i++) {
+    const inv = 1 - u;
+    const bx = 3 * inv * inv * u * x1 + 3 * inv * u * u * x2 + u * u * u;
+    const err = bx - x;
+    if (Math.abs(err) < 1e-5) break;
+    if (err < 0) lo = u;
+    else hi = u;
+    const dbx = 3 * inv * inv * x1 + 6 * inv * u * (x2 - x1) + 3 * u * u * (1 - x2);
+    if (dbx > 1e-4) {
+      const next = u - err / dbx;
+      u = next > lo && next < hi ? next : (lo + hi) * 0.5;
+    } else {
+      u = (lo + hi) * 0.5;
+    }
+  }
+  const invU = 1 - u;
+  // Since y1 = 1 and y2 = 1, B_y(u) simplifies identically to 1 - (1 - u)^3
+  return 1 - invU * invU * invU;
+}
+
 /** O(log n) lookup for active flash cut using absolute elapsed seconds */
 function findActiveCutByTime(cuts: TeaserFlashCut[], elapsedSec: number): TeaserFlashCut | null {
   if (cuts.length === 0) return null;
@@ -238,12 +269,23 @@ export default function TeaserFlashView({
   }, [isReady, plan, loop]);
 
   // ---------------------------------------------------------------------------
-  // Phase determination (Opening 0-15% | Flash 15-80% | Hard Stop Credits 80-100%)
+  // Phase determination
+  // - Standard Teaser (9–15s): Opening 0–15% | Flash 15–80% | Hard Stop Credits 80–100%
+  // - Avant (<= 8s): Opening | Continuous Flash to end + final 1.2–1.5s Towaz slam-in
   // ---------------------------------------------------------------------------
   const t = elapsedSec;
   const inIntroPhase = isReady && t < plan.introEndSec;
-  const inFlashPhase = isReady && t >= plan.introEndSec && t < plan.creditsStartSec;
-  const inCreditsPhase = isReady && t >= plan.creditsStartSec;
+  const inFlashPhase =
+    isReady &&
+    t >= plan.introEndSec &&
+    (plan.isAvantMode ? t <= plan.totalDurationSec : t < plan.creditsStartSec);
+  const inCreditsPhase = isReady && !plan.isAvantMode && t >= plan.creditsStartSec;
+  const inAvantSlam = Boolean(
+    isReady &&
+      plan.isAvantMode &&
+      plan.avantSlamStartSec !== null &&
+      t >= plan.avantSlamStartSec
+  );
 
   const activeCut = inFlashPhase ? findActiveCutByTime(plan.cuts, t) : null;
   const cutLocalT = activeCut ? Math.max(0, t - activeCut.startSec) : 0;
@@ -261,23 +303,62 @@ export default function TeaserFlashView({
 
   // Flash cut instantaneous FX (0.05s white flash, 0.045s black impact frame, light camera shake)
   const showBlackFrame = Boolean(
-    activeCut && activeCut.flashFx === 'black-frame' && cutLocalT < 0.045
+    activeCut && !inAvantSlam && activeCut.flashFx === 'black-frame' && cutLocalT < 0.045
   );
   const flashWhiteAlpha =
     activeCut && activeCut.flashFx === 'white-flash' && cutLocalT < 0.055
-      ? (1 - cutLocalT / 0.055) * 0.92
+      ? (1 - cutLocalT / 0.055) * (inAvantSlam ? 0.45 : 0.92)
       : 0;
 
   let flashShakeX = 0;
   let flashShakeY = 0;
   if (activeCut && activeCut.shakeAmp > 0 && cutLocalT < 0.08) {
     const decay = 1 - cutLocalT / 0.08;
-    const amp = activeCut.shakeAmp * decay * decay;
+    const amp = activeCut.shakeAmp * decay * decay * (inAvantSlam ? 0.45 : 1);
     flashShakeX = Math.sin(cutLocalT * 260 + activeCut.index * 3.1) * amp;
     flashShakeY = Math.cos(cutLocalT * 310 + activeCut.index * 2.3) * (amp * 0.75);
   }
 
-  // Sudden hard stop white flash into Credits (80%..100%)
+  // Avant Mode (<= 8s) Towaz Slam-In over continuous flash (final 1.2–1.5s)
+  const avantSlamLocalT =
+    inAvantSlam && plan.avantSlamStartSec !== null
+      ? Math.max(0, t - plan.avantSlamStartSec)
+      : 0;
+  const AVANT_SLAM_DURATION = 0.15;
+  const AVANT_LANDING_AT = 0.13;
+  const avantSlamP = inAvantSlam ? cubicBezierSlamOut(avantSlamLocalT / AVANT_SLAM_DURATION) : 0;
+  const avantBaseScale = lerp(2.2, 1.0, avantSlamP);
+
+  // Landing 0.05s white flash + light camera shake (a few px)
+  const avantLandingLocalT = avantSlamLocalT - AVANT_LANDING_AT;
+  const avantLandingFlashAlpha =
+    inAvantSlam && avantLandingLocalT >= 0 && avantLandingLocalT < 0.055
+      ? (1 - avantLandingLocalT / 0.055) * 0.9
+      : 0;
+
+  let avantLandingShakeX = 0;
+  let avantLandingShakeY = 0;
+  if (inAvantSlam && avantLandingLocalT >= 0 && avantLandingLocalT < 0.12) {
+    const decay = 1 - avantLandingLocalT / 0.12;
+    const amp = 5.5 * decay * decay;
+    avantLandingShakeX = Math.sin(avantLandingLocalT * 300) * amp;
+    avantLandingShakeY = Math.cos(avantLandingLocalT * 350) * (amp * 0.75);
+  }
+
+  // Optional final 0.2s crisp pull-out fade to black
+  const avantFadeStart = Math.max(
+    (plan.avantSlamStartSec ?? plan.totalDurationSec) + 0.5,
+    plan.totalDurationSec - plan.fadeOutDurationSec
+  );
+  const avantFadeOutP =
+    inAvantSlam && plan.fadeOutDurationSec > 0 && t > avantFadeStart
+      ? clamp01((t - avantFadeStart) / plan.fadeOutDurationSec)
+      : 0;
+  const avantLogoScale = avantBaseScale * lerp(1.0, 0.94, easeInOutCubic(avantFadeOutP));
+  const avantLogoOpacity = inAvantSlam ? 1 - avantFadeOutP : 0;
+  const avantEndBlackoutAlpha = inAvantSlam ? avantFadeOutP : 0;
+
+  // Sudden hard stop white flash into Credits (80%..100% for 9–15s Standard Teaser)
   const creditsLocalT = Math.max(0, t - plan.creditsStartSec);
   const stopFlashAlpha =
     inCreditsPhase && creditsLocalT < 0.075 ? (1 - creditsLocalT / 0.075) * 0.96 : 0;
@@ -691,64 +772,140 @@ export default function TeaserFlashView({
         </div>
       )}
 
-      {/* PHASE 2 (15%–80%): Ultra-Fast Machine-Gun Flash Montage */}
+      {/* PHASE 2: Ultra-Fast Machine-Gun Flash Montage (continues to end in <=8s Avant Mode) */}
       {inFlashPhase && activeCut && (
         <div
           className="absolute inset-0 overflow-hidden bg-black will-change-transform"
           style={{
-            transform: `translate3d(${flashShakeX}px, ${flashShakeY}px, 0)`,
+            transform: `translate3d(${flashShakeX + avantLandingShakeX}px, ${flashShakeY + avantLandingShakeY}px, 0)`,
           }}
         >
-          {!showBlackFrame && (
-            <>
-              {/* Background layer (omitted on stark black-impact-text cards) */}
-              {activeCut.kind !== 'black-impact-text' ? (
-                <div className="absolute inset-0 z-10 overflow-hidden bg-zinc-950">
-                  {activeCut.bgUrl && !failedImages[activeCut.bgUrl] ? (
-                    <img
-                      src={getBgDisplayUrl(activeCut.bgUrl)}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      decoding="sync"
-                      loading="eager"
-                      onError={() =>
-                        setFailedImages((prev) => ({ ...prev, [activeCut.bgUrl]: true }))
-                      }
-                      className="w-full h-full object-cover will-change-transform"
+          {/* Flashing background & character layer — subtly blurred (3px) when Towaz slams in */}
+          <div
+            className="absolute inset-0 overflow-hidden"
+            style={{
+              filter: inAvantSlam ? 'blur(3px)' : undefined,
+              transform: inAvantSlam ? 'scale(1.03)' : undefined,
+            }}
+          >
+            {!showBlackFrame && (
+              <>
+                {/* Background layer (omitted on stark black-impact-text cards) */}
+                {activeCut.kind !== 'black-impact-text' ? (
+                  <div className="absolute inset-0 z-10 overflow-hidden bg-zinc-950">
+                    {activeCut.bgUrl && !failedImages[activeCut.bgUrl] ? (
+                      <img
+                        src={getBgDisplayUrl(activeCut.bgUrl)}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        decoding="sync"
+                        loading="eager"
+                        onError={() =>
+                          setFailedImages((prev) => ({ ...prev, [activeCut.bgUrl]: true }))
+                        }
+                        className="w-full h-full object-cover will-change-transform"
+                        style={{
+                          transform: `scale(${activeCut.bgScale}) rotate(${activeCut.bgTiltDeg}deg)`,
+                          filter: `contrast(1.18) saturate(1.18) brightness(${activeCut.bgBrightness})`,
+                        }}
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-zinc-950" />
+                    )}
+                    <div
+                      className="absolute inset-0 pointer-events-none"
                       style={{
-                        transform: `scale(${activeCut.bgScale}) rotate(${activeCut.bgTiltDeg}deg)`,
-                        filter: `contrast(1.18) saturate(1.18) brightness(${activeCut.bgBrightness})`,
+                        background:
+                          'radial-gradient(ellipse at center, rgba(0,0,0,0.08) 12%, rgba(0,0,0,0.78) 100%)',
                       }}
                     />
-                  ) : (
-                    <div className="w-full h-full bg-zinc-950" />
-                  )}
-                  <div
-                    className="absolute inset-0 pointer-events-none"
+                  </div>
+                ) : (
+                  <div className="absolute inset-0 z-10 bg-black" />
+                )}
+
+                {/* Extreme character framing */}
+                {renderTeaserCharacter(activeCut)}
+
+                {/* High-contrast kinetic short phrase */}
+                {renderTeaserText(activeCut)}
+              </>
+            )}
+
+            {/* Crisp 0.05s white strobe flash on montage cuts */}
+            {flashWhiteAlpha > 0.005 && (
+              <div
+                className="absolute inset-0 z-40 bg-white pointer-events-none"
+                style={{ opacity: flashWhiteAlpha }}
+              />
+            )}
+          </div>
+
+          {/* Avant Mode (<=8s) dark veil + "制作・著作 / Towaz" impact slam-in */}
+          {inAvantSlam && (
+            <>
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 z-[41] pointer-events-none"
+                style={{ backgroundColor: 'rgba(0, 0, 0, 0.55)' }}
+              />
+
+              <div
+                id="avant-towaz-slam-overlay"
+                className="absolute inset-0 z-[44] flex flex-col items-center justify-center px-6 text-center pointer-events-none"
+              >
+                <div
+                  className="flex flex-col items-center will-change-transform"
+                  style={{
+                    transform: `scale(${avantLogoScale})`,
+                    opacity: avantLogoOpacity,
+                    transformOrigin: 'center center',
+                  }}
+                >
+                  <span
+                    className="text-white/95 font-bold tracking-[0.44em] mb-1 sm:mb-2 pl-[0.44em]"
                     style={{
-                      background:
-                        'radial-gradient(ellipse at center, rgba(0,0,0,0.08) 12%, rgba(0,0,0,0.78) 100%)',
+                      fontFamily: TEASER_SANS_FONT_FAMILY,
+                      fontSize: 'clamp(13px, 2vw, 22px)',
+                      textShadow: '0 2px 12px rgba(0,0,0,0.95)',
                     }}
-                  />
+                  >
+                    制作・著作
+                  </span>
+                  <span
+                    className="text-white font-black leading-none tracking-[0.06em]"
+                    style={{
+                      fontFamily: TEASER_SANS_FONT_FAMILY,
+                      fontWeight: 900,
+                      fontSize: 'clamp(58px, 13vw, 152px)',
+                      textShadow:
+                        '0 8px 0 rgba(0,0,0,0.92), 0 18px 46px rgba(0,0,0,0.92), 0 0 28px rgba(255,255,255,0.22)',
+                      WebkitTextStroke: '2px rgba(0,0,0,0.72)',
+                    }}
+                  >
+                    Towaz
+                  </span>
                 </div>
-              ) : (
-                <div className="absolute inset-0 z-10 bg-black" />
+              </div>
+
+              {/* Landing 0.05s white impact flash */}
+              {avantLandingFlashAlpha > 0.005 && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 z-[46] bg-white pointer-events-none"
+                  style={{ opacity: avantLandingFlashAlpha }}
+                />
               )}
 
-              {/* Extreme character framing */}
-              {renderTeaserCharacter(activeCut)}
-
-              {/* High-contrast kinetic short phrase */}
-              {renderTeaserText(activeCut)}
+              {/* Crisp final 0.2s blackout fade-out */}
+              {avantEndBlackoutAlpha > 0.005 && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 z-[48] bg-black pointer-events-none"
+                  style={{ opacity: avantEndBlackoutAlpha }}
+                />
+              )}
             </>
-          )}
-
-          {/* Crisp 0.05s white strobe flash */}
-          {flashWhiteAlpha > 0.005 && (
-            <div
-              className="absolute inset-0 z-40 bg-white pointer-events-none"
-              style={{ opacity: flashWhiteAlpha }}
-            />
           )}
         </div>
       )}
@@ -758,11 +915,11 @@ export default function TeaserFlashView({
         <>
           <div
             aria-hidden="true"
-            className="absolute inset-x-0 top-0 z-[38] h-[4.5vh] bg-black/95 pointer-events-none"
+            className="absolute inset-x-0 top-0 z-[42] h-[4.5vh] bg-black/95 pointer-events-none"
           />
           <div
             aria-hidden="true"
-            className="absolute inset-x-0 bottom-0 z-[38] h-[4.5vh] bg-black/95 pointer-events-none"
+            className="absolute inset-x-0 bottom-0 z-[42] h-[4.5vh] bg-black/95 pointer-events-none"
           />
         </>
       )}

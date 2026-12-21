@@ -1936,6 +1936,7 @@ export interface TeaserFlashPlan {
   totalDurationSec: number;
   isAvantMode: boolean;
   introEndSec: number;
+  avantSlamStartSec: number | null;
   creditsStartSec: number;
   fadeOutDurationSec: number;
   bpm: number | null;
@@ -2024,21 +2025,30 @@ export function buildTeaserFlashPlan(
       : null;
 
   // Phase boundaries:
-  // - Avant (<= 8s): compact opening slam + flash montage right up to a crisp 0.4s white-flash blackout (no credits)
+  // - Avant (<= 8s): compact opening slam + continuous flash montage all the way to totalDurationSec,
+  //   with a 1.2–1.5s "制作・著作 / Towaz" slam-in overlay at the end (no cast credits, no dead stop)
   // - Standard Teaser (9–15s): Opening ~15% (1.4–2.2s) + Flash (15%–80%) + Credits ~20% (2.0–3.0s)
   const introEndSec = isAvantMode
-    ? Number(Math.max(0.95, Math.min(1.45, totalDurationSec * 0.22)).toFixed(3))
+    ? Number(Math.max(0.9, Math.min(1.35, totalDurationSec * 0.21)).toFixed(3))
     : Number(Math.max(1.0, Math.min(2.2, totalDurationSec * 0.15)).toFixed(3));
+  const avantSlamDurationSec = isAvantMode
+    ? Number(Math.max(1.2, Math.min(1.5, totalDurationSec * 0.24)).toFixed(3))
+    : 0;
+  const avantSlamStartSec = isAvantMode
+    ? Number(Math.max(introEndSec + 0.8, totalDurationSec - avantSlamDurationSec).toFixed(3))
+    : null;
   const creditsDurationSec = isAvantMode
-    ? 0.4
+    ? 0
     : Number(Math.max(1.8, Math.min(3.0, totalDurationSec * 0.2)).toFixed(3));
-  const creditsStartSec = Number(
-    Math.max(introEndSec + 1.2, totalDurationSec - creditsDurationSec).toFixed(3)
-  );
-  const fadeOutDurationSec = isAvantMode ? 0 : Math.min(0.45, creditsDurationSec * 0.22);
+  const creditsStartSec = isAvantMode
+    ? totalDurationSec
+    : Number(Math.max(introEndSec + 1.2, totalDurationSec - creditsDurationSec).toFixed(3));
+  const fadeOutDurationSec = isAvantMode
+    ? 0.2
+    : Math.min(0.45, creditsDurationSec * 0.22);
 
   const rng = createSeededRng(
-    `TEASER::${isAvantMode ? 'AVANT' : 'STD'}::${totalDurationSec}::${bpm ?? 'FREE'}::${scenario.id}::${scenario.title}::${scenario.items.length}`
+    `TEASER::${isAvantMode ? 'AVANT2' : 'STD'}::${totalDurationSec}::${bpm ?? 'FREE'}::${scenario.id}::${scenario.title}::${scenario.items.length}`
   );
 
   // 1. Collect backgrounds & non-narration dialogues
@@ -2178,13 +2188,19 @@ export function buildTeaserFlashPlan(
   let prevKind: TeaserCutKind | null = null;
 
   cutWindows.forEach((win, idx) => {
+    const isDuringAvantSlam = Boolean(
+      isAvantMode && avantSlamStartSec !== null && win.startSec >= avantSlamStartSec - 0.04
+    );
     const isLastFlashCut = idx === cutWindows.length - 1;
-    const phrase = sampledPhrases[idx] || null;
+    const phrase = isDuringAvantSlam ? null : sampledPhrases[idx] || null;
     const hasPhrase = Boolean(phrase && phrase.text);
 
     // Choose cut kind with high visual contrast so consecutive cuts pop dramatically
+    // During the <=8s Avant Towaz slam-in window, keep rapid visual BG/char cuts without competing lyric text
     let kind: TeaserCutKind;
-    if (isLastFlashCut && hasPhrase) {
+    if (isDuringAvantSlam) {
+      kind = hasChars && idx % 2 === 0 ? 'pure-char' : 'pure-bg';
+    } else if (isLastFlashCut && hasPhrase) {
       kind = hasChars ? 'char-text' : 'black-impact-text';
     } else {
       const r = rng();
@@ -2383,6 +2399,7 @@ export function buildTeaserFlashPlan(
     totalDurationSec,
     isAvantMode,
     introEndSec,
+    avantSlamStartSec,
     creditsStartSec,
     fadeOutDurationSec,
     bpm,
