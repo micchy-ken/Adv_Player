@@ -83,6 +83,8 @@ interface AdventureGameViewProps {
   initialAutoplay?: boolean;
   initialMuted?: boolean;
   loop?: boolean;
+  suppressFinishMarker?: boolean;
+  onStoryComplete?: () => void;
 }
 
 // Retro Synthesized Audio System
@@ -189,7 +191,9 @@ export default function AdventureGameView({
   skipIntro = false,
   initialAutoplay = false,
   initialMuted = false,
-  loop = false
+  loop = false,
+  suppressFinishMarker = false,
+  onStoryComplete,
 }: AdventureGameViewProps) {
   const [isStarted, setIsStarted] = useState(() => Boolean(skipIntro || cinemaMode));
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -803,16 +807,25 @@ export default function AdventureGameView({
     };
   }, [cinemaMode, cinemaPhase, scenario, config, allConfigs, findCharacterConfig]);
 
-  // Cinema mode End Card: show "End" for 2 seconds, then mark window.__STORY_FINISHED__ = true
+  const onStoryCompleteRef = useRef(onStoryComplete);
+  useEffect(() => {
+    onStoryCompleteRef.current = onStoryComplete;
+  }, [onStoryComplete]);
+
+  // Cinema mode End Card: show "End" for 2 seconds, then advance to Ending/MV (mode=all) or mark window.__STORY_FINISHED__ = true
   useEffect(() => {
     if (!cinemaMode || cinemaPhase !== 'end') return;
     const timer = setTimeout(() => {
-      if (typeof window !== 'undefined') {
+      if (onStoryCompleteRef.current) {
+        onStoryCompleteRef.current();
+        return;
+      }
+      if (!suppressFinishMarker && typeof window !== 'undefined') {
         window.__STORY_FINISHED__ = true;
       }
     }, 2000);
     return () => clearTimeout(timer);
-  }, [cinemaMode, cinemaPhase]);
+  }, [cinemaMode, cinemaPhase, suppressFinishMarker]);
 
   // Preload asset images to ensure smooth transitions (normal mode start gate)
   useEffect(() => {
@@ -1071,9 +1084,11 @@ export default function AdventureGameView({
       setIsSkip(false);
       setIsEnded(true);
       if (cinemaMode) {
-        // Show 2-second End card first; window.__STORY_FINISHED__ is set after End card finishes
+        // Show 2-second End card first; window.__STORY_FINISHED__ (or onStoryComplete in mode=all) fires after End card finishes
         setCinemaPhase('end');
-      } else if (typeof window !== 'undefined') {
+      } else if (onStoryCompleteRef.current) {
+        onStoryCompleteRef.current();
+      } else if (!suppressFinishMarker && typeof window !== 'undefined') {
         window.__STORY_FINISHED__ = true;
       }
     }

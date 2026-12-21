@@ -10,6 +10,7 @@ import BlogEditor from './components/BlogEditor';
 import ScenarioManager from './components/ScenarioManager';
 import AdventureGameView from './components/AdventureGameView';
 import EndingModeView from './components/EndingModeView';
+import MvModeView from './components/MvModeView';
 import ShareLinkGenerator from './components/ShareLinkGenerator';
 import { parseBlogContent, extractEntryLinks } from './utils/parser';
 import {
@@ -17,6 +18,7 @@ import {
   extractNoteId,
   getShareAppBaseUrl,
   normalizeArticleUrl,
+  parseNormalizedSearchParams,
   resolveStartupTargetUrl,
 } from './utils/urlCodec';
 import {
@@ -311,14 +313,19 @@ export default function App() {
   const [showReferrerEndScreen, setShowReferrerEndScreen] = useState<boolean>(false);
   const [endingPreviewOverride, setEndingPreviewOverride] = useState<{
     active: boolean;
+    mode: 'ending' | 'all';
     durationSec: number;
+    bpm: number | null;
   } | null>(null);
+  const [allModePhase, setAllModePhase] = useState<'story' | 'ending'>('story');
 
-  // Playback command query options (?mode=cinema / ?mode=ending&duration=45 / ?mode=auto / ?kiosk=1 or individual ?minimal=1&no_intro=1&autoplay=1&mute=1&loop=1)
+  // Playback command query options (?mode=cinema / ?mode=ending&duration=45&tmp=128 / ?mode=all&duration=45&tmp=128 / ?mode=auto / ?kiosk=1)
   const [playerOptions, setPlayerOptions] = useState<{
     cinemaMode: boolean;
     endingMode: boolean;
+    allMode: boolean;
     endingDurationSec: number;
+    endingBpm: number | null;
     minimalUI: boolean;
     skipIntro: boolean;
     initialAutoplay: boolean;
@@ -328,7 +335,9 @@ export default function App() {
     const defaultOpts = {
       cinemaMode: false,
       endingMode: false,
+      allMode: false,
       endingDurationSec: 45,
+      endingBpm: null as number | null,
       minimalUI: false,
       skipIntro: false,
       initialAutoplay: false,
@@ -336,7 +345,7 @@ export default function App() {
       loop: false,
     };
     if (typeof window === 'undefined') return defaultOpts;
-    const sp = new URLSearchParams(window.location.search);
+    const sp = parseNormalizedSearchParams(window.location.search);
     const isTruthy = (v: string | null) => {
       if (!v) return false;
       const n = v.trim().toLowerCase();
@@ -349,7 +358,8 @@ export default function App() {
     };
 
     const modeParam = (sp.get('mode') || '').trim().toLowerCase();
-    const cinemaMode = modeParam === 'cinema';
+    const allMode = modeParam === 'all';
+    const cinemaMode = modeParam === 'cinema' || allMode;
     const endingMode = modeParam === 'ending';
     const rawDuration = sp.get('duration');
     const parsedDuration = rawDuration ? Number(rawDuration) : NaN;
@@ -358,9 +368,17 @@ export default function App() {
         ? Math.max(10, Math.min(600, parsedDuration))
         : 45;
 
+    const rawTmp = sp.get('tmp')?.trim() ?? '';
+    const parsedTmp = rawTmp !== '' ? Number(rawTmp) : NaN;
+    const endingBpm =
+      Number.isFinite(parsedTmp) && parsedTmp > 0
+        ? Math.max(40, Math.min(300, parsedTmp))
+        : null;
+
     const isPresetAutoMinimal =
       cinemaMode ||
       endingMode ||
+      allMode ||
       modeParam === 'auto' ||
       modeParam === 'minimal' ||
       modeParam === 'kiosk' ||
@@ -386,7 +404,9 @@ export default function App() {
     return {
       cinemaMode,
       endingMode,
+      allMode,
       endingDurationSec,
+      endingBpm,
       minimalUI,
       skipIntro,
       initialAutoplay,
@@ -401,7 +421,7 @@ export default function App() {
   // AI Studio preview iframe and direct development access display the main UI.
   const [isReferrerMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    const searchParams = new URLSearchParams(window.location.search);
+    const searchParams = parseNormalizedSearchParams(window.location.search);
     const hasPlayerParams = searchParams.has('n') ||
                             searchParams.has('u') ||
                             searchParams.has('url') || 
@@ -442,6 +462,7 @@ export default function App() {
     if (typeof window !== 'undefined') {
       window.__STORY_FINISHED__ = false;
     }
+    setAllModePhase('story');
     setActivePlayScenario(parsed);
     setLastPlayedScenario(parsed);
     setShowReferrerEndScreen(false);
@@ -450,6 +471,7 @@ export default function App() {
   const handleClosePlayer = () => {
     setActivePlayScenario(null);
     setEndingPreviewOverride(null);
+    setAllModePhase('story');
     if (isReferrerMode) {
       try {
         window.close();
@@ -847,7 +869,7 @@ export default function App() {
   // 1. URL Query parameters initialization & 2. Window PostMessage receivers
   useEffect(() => {
     const handleUrlAndMessageInit = async () => {
-      const searchParams = new URLSearchParams(window.location.search);
+      const searchParams = parseNormalizedSearchParams(window.location.search);
 
       // 0. Load external asset packs specified via ?pack=... or ?packs=... before starting scenario
       const rawPackParams = [
@@ -934,7 +956,7 @@ export default function App() {
 
       if (blogUrlParam) {
         fetchScenarioFromUrl(blogUrlParam);
-      } else if (!rawContentParam && playerOptions.endingMode) {
+      } else if (!rawContentParam && (playerOptions.endingMode || playerOptions.allMode)) {
         const defaultContent = DEFAULT_BLOGS[0]?.content;
         if (defaultContent) {
           const parsedDefault = parseBlogContent(defaultContent);
@@ -951,7 +973,7 @@ export default function App() {
     const handlePostMessage = async (event: MessageEvent) => {
       // Validate incoming data schema
       if (event.data && typeof event.data === 'object') {
-        const { action, content, blogText, payload, mode, duration, minimal, minimalUI, skipIntro, noIntro, autoplay, mute, loop, pack, packs } = event.data;
+        const { action, content, blogText, payload, mode, duration, tmp, minimal, minimalUI, skipIntro, noIntro, autoplay, mute, loop, pack, packs } = event.data;
         const targetContent = content || blogText || payload;
 
         const messagePackUrls: string[] = [];
@@ -969,14 +991,18 @@ export default function App() {
         }
 
         if ((action === 'play-scenario' || action === 'load-blog') && typeof targetContent === 'string') {
-          const isCinema = mode === 'cinema';
+          const isAll = mode === 'all';
+          const isCinema = mode === 'cinema' || isAll;
           const isEnding = mode === 'ending';
-          const isPreset = isCinema || isEnding || mode === 'auto' || mode === 'minimal' || mode === 'kiosk';
+          const isPreset = isCinema || isEnding || isAll || mode === 'auto' || mode === 'minimal' || mode === 'kiosk';
           const parsedMsgDuration = duration !== undefined ? Number(duration) : NaN;
+          const rawMsgTmp = tmp !== undefined && tmp !== null ? String(tmp).trim() : '';
+          const parsedMsgTmp = rawMsgTmp !== '' ? Number(rawMsgTmp) : NaN;
           if (
             isPreset ||
             mode !== undefined ||
             duration !== undefined ||
+            tmp !== undefined ||
             minimal !== undefined ||
             minimalUI !== undefined ||
             skipIntro !== undefined ||
@@ -988,10 +1014,17 @@ export default function App() {
             setPlayerOptions((prev) => ({
               cinemaMode: mode !== undefined ? isCinema : prev.cinemaMode,
               endingMode: mode !== undefined ? isEnding : prev.endingMode,
+              allMode: mode !== undefined ? isAll : prev.allMode,
               endingDurationSec:
                 Number.isFinite(parsedMsgDuration) && parsedMsgDuration > 0
                   ? Math.max(10, Math.min(600, parsedMsgDuration))
                   : prev.endingDurationSec,
+              endingBpm:
+                tmp !== undefined
+                  ? Number.isFinite(parsedMsgTmp) && parsedMsgTmp > 0
+                    ? Math.max(40, Math.min(300, parsedMsgTmp))
+                    : null
+                  : prev.endingBpm,
               minimalUI: minimalUI ?? minimal ?? (isPreset ? true : prev.minimalUI),
               skipIntro: skipIntro ?? noIntro ?? (isPreset ? true : prev.skipIntro),
               initialAutoplay: autoplay ?? (isPreset ? true : prev.initialAutoplay),
@@ -1062,15 +1095,33 @@ export default function App() {
     startPlayingScenario(parsed);
   };
 
-  // Test-play a specific extracted scenario in Ending Mode (mode=ending)
-  const handlePlayEndingScenario = (parsed: ParsedScenario, durationSec: number) => {
-    setEndingPreviewOverride({ active: true, durationSec });
+  // Test-play a specific extracted scenario in Ending Mode (or MV Mode when bpm is provided)
+  const handlePlayEndingScenario = (
+    parsed: ParsedScenario,
+    durationSec: number,
+    bpm: number | null = null
+  ) => {
+    setEndingPreviewOverride({ active: true, mode: 'ending', durationSec, bpm });
     startPlayingScenario(parsed);
   };
 
-  // Test-fetch an external URL and play it directly in Ending Mode
-  const handleTestEndingFetchUrl = (url: string, durationSec: number = 45) => {
-    setEndingPreviewOverride({ active: true, durationSec });
+  // Test-play a specific extracted scenario in All Mode (Story -> End Card -> Ending/MV -> Finish Marker)
+  const handlePlayAllScenario = (
+    parsed: ParsedScenario,
+    durationSec: number,
+    bpm: number | null = null
+  ) => {
+    setEndingPreviewOverride({ active: true, mode: 'all', durationSec, bpm });
+    startPlayingScenario(parsed);
+  };
+
+  // Test-fetch an external URL and play it directly in Ending Mode (or MV Mode when bpm is provided)
+  const handleTestEndingFetchUrl = (
+    url: string,
+    durationSec: number = 45,
+    bpm: number | null = null
+  ) => {
+    setEndingPreviewOverride({ active: true, mode: 'ending', durationSec, bpm });
     fetchScenarioFromUrl(url);
   };
 
@@ -1124,10 +1175,36 @@ export default function App() {
     return fallbackConfig;
   }, [activePlayScenario, scenarios]);
 
-  const isEndingModeActive = Boolean(endingPreviewOverride?.active || playerOptions.endingMode);
+  const isAllModeActive = Boolean(
+    (endingPreviewOverride?.active && endingPreviewOverride.mode === 'all') ||
+      (!endingPreviewOverride?.active && playerOptions.allMode)
+  );
+  const isDirectEndingModeActive = Boolean(
+    (endingPreviewOverride?.active && endingPreviewOverride.mode === 'ending') ||
+      (!endingPreviewOverride?.active && playerOptions.endingMode)
+  );
+  const shouldRenderEndingPhase =
+    isDirectEndingModeActive || (isAllModeActive && allModePhase === 'ending');
+  const effectiveCinemaMode = playerOptions.cinemaMode || isAllModeActive;
+  const effectiveStoryMinimalUI =
+    endingPreviewOverride?.active && endingPreviewOverride.mode === 'all'
+      ? true
+      : playerOptions.minimalUI;
+  const effectiveStorySkipIntro =
+    endingPreviewOverride?.active && endingPreviewOverride.mode === 'all'
+      ? true
+      : playerOptions.skipIntro;
+  const effectiveStoryAutoplay =
+    endingPreviewOverride?.active && endingPreviewOverride.mode === 'all'
+      ? true
+      : playerOptions.initialAutoplay;
+
   const activeEndingDurationSec = endingPreviewOverride?.active
     ? endingPreviewOverride.durationSec
     : playerOptions.endingDurationSec;
+  const activeEndingBpm = endingPreviewOverride?.active
+    ? endingPreviewOverride.bpm
+    : playerOptions.endingBpm;
   const activeEndingMinimalUI = endingPreviewOverride?.active
     ? false
     : playerOptions.minimalUI;
@@ -1176,34 +1253,49 @@ export default function App() {
     return (
       <div
         className={`bg-zinc-950 text-white flex flex-col items-center justify-center font-sans selection:bg-emerald-500 selection:text-white relative overflow-hidden ${
-          playerOptions.cinemaMode || isEndingModeActive ? 'w-[100vw] h-[100vh] max-w-none' : 'min-h-screen'
+          effectiveCinemaMode || shouldRenderEndingPhase ? 'w-[100vw] h-[100vh] max-w-none' : 'min-h-screen'
         }`}
         id="app-root-referrer-mode"
       >
-        {/* Full-Screen Conversation Game View (or independent Anime ED EndingModeView when mode=ending) */}
+        {/* Full-Screen Conversation Game View (or independent Anime ED / MV view; mode=all chains both) */}
         <AnimatePresence>
           {activePlayScenario && (
-            isEndingModeActive ? (
-              <EndingModeView
-                scenario={activePlayScenario}
-                config={resolvedConfig}
-                allConfigs={scenarios}
-                durationSec={activeEndingDurationSec}
-                minimalUI={activeEndingMinimalUI}
-                loop={playerOptions.loop}
-                onClose={handleClosePlayer}
-              />
+            shouldRenderEndingPhase ? (
+              activeEndingBpm !== null ? (
+                <MvModeView
+                  scenario={activePlayScenario}
+                  config={resolvedConfig}
+                  allConfigs={scenarios}
+                  durationSec={activeEndingDurationSec}
+                  bpm={activeEndingBpm}
+                  minimalUI={activeEndingMinimalUI}
+                  loop={playerOptions.loop && !isAllModeActive}
+                  onClose={handleClosePlayer}
+                />
+              ) : (
+                <EndingModeView
+                  scenario={activePlayScenario}
+                  config={resolvedConfig}
+                  allConfigs={scenarios}
+                  durationSec={activeEndingDurationSec}
+                  minimalUI={activeEndingMinimalUI}
+                  loop={playerOptions.loop && !isAllModeActive}
+                  onClose={handleClosePlayer}
+                />
+              )
             ) : (
               <AdventureGameView
                 scenario={activePlayScenario}
                 config={resolvedConfig}
                 allConfigs={scenarios}
-                cinemaMode={playerOptions.cinemaMode}
-                minimalUI={playerOptions.minimalUI}
-                skipIntro={playerOptions.skipIntro}
-                initialAutoplay={playerOptions.initialAutoplay}
+                cinemaMode={effectiveCinemaMode}
+                minimalUI={effectiveStoryMinimalUI}
+                skipIntro={effectiveStorySkipIntro}
+                initialAutoplay={effectiveStoryAutoplay}
                 initialMuted={playerOptions.initialMuted}
-                loop={playerOptions.loop}
+                loop={isAllModeActive ? false : playerOptions.loop}
+                suppressFinishMarker={isAllModeActive}
+                onStoryComplete={isAllModeActive ? () => setAllModePhase('ending') : undefined}
                 onClose={handleClosePlayer}
                 onContinue={(nextUrl) => {
                    setActivePlayScenario(null);
@@ -1443,6 +1535,7 @@ export default function App() {
             onCreateBlog={handleCreateBlog}
             onPlayScenario={handlePlayScenario}
             onPlayEndingScenario={handlePlayEndingScenario}
+            onPlayAllScenario={handlePlayAllScenario}
             scenarios={scenarios}
             shareArticleUrl={integrationBlogUrl}
             onShareArticleUrlChange={setIntegrationBlogUrl}
@@ -1536,6 +1629,18 @@ export default function App() {
                     <span className="font-bold text-emerald-700">loop=1</span>
                     <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
                       最後まで再生したら自動で最初からループ再生
+                    </span>
+                  </div>
+                  <div className="bg-white border border-emerald-100 rounded-lg p-2.5 sm:col-span-2">
+                    <span className="font-bold text-emerald-700">mode=ending&amp;duration=45（＋ tmp=128 でMVモード）</span>
+                    <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
+                      アニメED風の独立映像を自動再生。さらに有効なBPM数値（例: tmp=128）を指定すると、ビート同期のMV・リリックビデオ風演出に切り替わります
+                    </span>
+                  </div>
+                  <div className="bg-white border border-emerald-100 rounded-lg p-2.5 sm:col-span-2">
+                    <span className="font-bold text-emerald-700">mode=all&amp;duration=45（＋ tmp=128 で本編→MV）</span>
+                    <span className="text-zinc-500 font-sans block text-[10px] mt-0.5">
+                      本編シナリオとエンディング（またはMV）演出を連続再生し、エンドタイトルでは完了フラグを立てずエンディング演出終了後に完了フラグを立てます
                     </span>
                   </div>
                   <div className="bg-white border border-emerald-100 rounded-lg p-2.5 sm:col-span-2">
@@ -1635,30 +1740,45 @@ export default function App() {
         )}
       </div>
 
-      {/* Full-Screen Conversation Game Overlay component (or Anime ED EndingModeView when mode=ending) */}
+      {/* Full-Screen Conversation Game Overlay component (or Anime ED / MV view; mode=all chains both) */}
       <AnimatePresence>
         {activePlayScenario && (
-          isEndingModeActive ? (
-            <EndingModeView
-              scenario={activePlayScenario}
-              config={resolvedConfig}
-              allConfigs={scenarios}
-              durationSec={activeEndingDurationSec}
-              minimalUI={activeEndingMinimalUI}
-              loop={playerOptions.loop}
-              onClose={handleClosePlayer}
-            />
+          shouldRenderEndingPhase ? (
+            activeEndingBpm !== null ? (
+              <MvModeView
+                scenario={activePlayScenario}
+                config={resolvedConfig}
+                allConfigs={scenarios}
+                durationSec={activeEndingDurationSec}
+                bpm={activeEndingBpm}
+                minimalUI={activeEndingMinimalUI}
+                loop={playerOptions.loop && !isAllModeActive}
+                onClose={handleClosePlayer}
+              />
+            ) : (
+              <EndingModeView
+                scenario={activePlayScenario}
+                config={resolvedConfig}
+                allConfigs={scenarios}
+                durationSec={activeEndingDurationSec}
+                minimalUI={activeEndingMinimalUI}
+                loop={playerOptions.loop && !isAllModeActive}
+                onClose={handleClosePlayer}
+              />
+            )
           ) : (
             <AdventureGameView
               scenario={activePlayScenario}
               config={resolvedConfig}
               allConfigs={scenarios}
-              cinemaMode={playerOptions.cinemaMode}
-              minimalUI={playerOptions.minimalUI}
-              skipIntro={playerOptions.skipIntro}
-              initialAutoplay={playerOptions.initialAutoplay}
+              cinemaMode={effectiveCinemaMode}
+              minimalUI={effectiveStoryMinimalUI}
+              skipIntro={effectiveStorySkipIntro}
+              initialAutoplay={effectiveStoryAutoplay}
               initialMuted={playerOptions.initialMuted}
-              loop={playerOptions.loop}
+              loop={isAllModeActive ? false : playerOptions.loop}
+              suppressFinishMarker={isAllModeActive}
+              onStoryComplete={isAllModeActive ? () => setAllModePhase('ending') : undefined}
               onClose={handleClosePlayer}
               onContinue={(nextUrl) => {
                  setActivePlayScenario(null);

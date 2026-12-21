@@ -16,14 +16,15 @@ interface BlogEditorProps {
   onUpdateBlog: (id: string, updated: Partial<BlogItem>) => void;
   onCreateBlog: () => void;
   onPlayScenario: (scenario: ParsedScenario) => void;
-  onPlayEndingScenario?: (scenario: ParsedScenario, durationSec: number) => void;
+  onPlayEndingScenario?: (scenario: ParsedScenario, durationSec: number, bpm: number | null) => void;
+  onPlayAllScenario?: (scenario: ParsedScenario, durationSec: number, bpm: number | null) => void;
   scenarios: Record<string, ScenarioConfig>;
   shareArticleUrl: string;
   onShareArticleUrlChange: (url: string) => void;
   appBaseUrl: string;
   cinemaQuerySuffix: string;
   onTestFetchUrl: (url: string) => void;
-  onTestEndingFetchUrl?: (url: string, durationSec: number) => void;
+  onTestEndingFetchUrl?: (url: string, durationSec: number, bpm: number | null) => void;
   noteUsername?: string;
   onNoteUsernameChange?: (username: string) => void;
 }
@@ -36,6 +37,7 @@ export default function BlogEditor({
   onCreateBlog,
   onPlayScenario,
   onPlayEndingScenario,
+  onPlayAllScenario,
   scenarios,
   shareArticleUrl,
   onShareArticleUrlChange,
@@ -47,6 +49,7 @@ export default function BlogEditor({
   onNoteUsernameChange,
 }: BlogEditorProps) {
   const [endingTestDuration, setEndingTestDuration] = useState<number>(45);
+  const [endingTestBpm, setEndingTestBpm] = useState<string>('');
 
   const currentBlog = useMemo(() => {
     return blogs.find((b) => b.id === selectedBlogId) || blogs[0];
@@ -61,6 +64,13 @@ export default function BlogEditor({
     ? Math.min(600, endingTestDuration)
     : 45;
 
+  const trimmedBpm = endingTestBpm.trim();
+  const parsedBpm = trimmedBpm !== '' ? Number(trimmedBpm) : NaN;
+  const safeBpm: number | null =
+    Number.isFinite(parsedBpm) && parsedBpm > 0
+      ? Math.max(40, Math.min(300, parsedBpm))
+      : null;
+
   return (
     <div className="max-w-4xl mx-auto flex flex-col gap-6 p-4 md:p-6" id="blog-editor-root">
       {/* Top-screen Playback Link Generator (?u= Base64, ?url=, ?n=) */}
@@ -72,9 +82,10 @@ export default function BlogEditor({
         onTestFetch={onTestFetchUrl}
         onTestEndingFetch={
           onTestEndingFetchUrl
-            ? (url) => onTestEndingFetchUrl(url, safeDuration)
+            ? (url) => onTestEndingFetchUrl(url, safeDuration, safeBpm)
             : undefined
         }
+        endingTestLabel={safeBpm !== null ? `MVテスト (${safeBpm})` : 'EDテスト'}
         variant="top"
         noteUsername={noteUsername}
         onNoteUsernameChange={onNoteUsernameChange}
@@ -101,7 +112,7 @@ export default function BlogEditor({
                           <span>{scenario.title || matchedName} を再生</span>
                         </button>
                         {onPlayEndingScenario && (
-                          <div className="flex items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-xl p-1">
+                          <div className="flex flex-wrap items-center gap-1.5 bg-zinc-50 border border-zinc-200 rounded-xl p-1">
                             <label className="flex items-center gap-1 pl-2 text-[11px] font-semibold text-zinc-600 whitespace-nowrap">
                               <input
                                 type="number"
@@ -114,16 +125,56 @@ export default function BlogEditor({
                               />
                               <span>秒</span>
                             </label>
+                            <label
+                              className="flex items-center gap-1 pl-1 text-[11px] font-semibold text-zinc-600 whitespace-nowrap"
+                              title="BPM（tmp=XX）を入力するとMVモード、空欄なら通常エンディングで再生します"
+                            >
+                              <span className="text-[10px] font-mono text-zinc-500">BPM</span>
+                              <input
+                                type="number"
+                                min={40}
+                                max={300}
+                                placeholder="空=ED"
+                                value={endingTestBpm}
+                                onChange={(e) => setEndingTestBpm(e.target.value)}
+                                className="w-16 text-center font-mono tabular-nums text-xs py-1 px-1 rounded-md border border-zinc-200 bg-white text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:border-rose-500"
+                                aria-label="MV用BPM（tmpオプション）"
+                              />
+                            </label>
                             <button
                               type="button"
-                              onClick={() => onPlayEndingScenario(scenario, safeDuration)}
-                              className="flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-3.5 rounded-lg shadow-xs transition-all cursor-pointer whitespace-nowrap"
+                              onClick={() => onPlayEndingScenario(scenario, safeDuration, safeBpm)}
+                              className={`flex items-center gap-1.5 text-xs text-white font-bold py-2 px-3.5 rounded-lg shadow-xs transition-all cursor-pointer whitespace-nowrap ${
+                                safeBpm !== null
+                                  ? 'bg-rose-600 hover:bg-rose-700'
+                                  : 'bg-indigo-600 hover:bg-indigo-700'
+                              }`}
                               id={`btn-test-ending-${scenario.id}`}
-                              title="アニメED風のエンディングモード（mode=ending）をテスト再生します"
+                              title={
+                                safeBpm !== null
+                                  ? `BPM ${safeBpm}（tmp=${safeBpm}）のMVモードでテスト再生します`
+                                  : 'アニメED風のエンディングモード（mode=ending）をテスト再生します'
+                              }
                             >
                               <Film className="w-3.5 h-3.5" />
-                              <span>EDテスト再生</span>
+                              <span>{safeBpm !== null ? 'MVテスト再生' : 'EDテスト再生'}</span>
                             </button>
+                            {onPlayAllScenario && (
+                              <button
+                                type="button"
+                                onClick={() => onPlayAllScenario(scenario, safeDuration, safeBpm)}
+                                className="flex items-center gap-1.5 text-xs bg-zinc-800 hover:bg-zinc-900 text-white font-bold py-2 px-3 rounded-lg shadow-xs transition-all cursor-pointer whitespace-nowrap"
+                                id={`btn-test-all-${scenario.id}`}
+                                title={
+                                  safeBpm !== null
+                                    ? `本編からBPM ${safeBpm}のMV演出まで連続再生します（mode=all&tmp=${safeBpm}）`
+                                    : '本編からエンディング演出まで連続再生します（mode=all）'
+                                }
+                              >
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                <span>{safeBpm !== null ? '本編+MV' : '本編+ED'}</span>
+                              </button>
+                            )}
                           </div>
                         )}
                       </React.Fragment>

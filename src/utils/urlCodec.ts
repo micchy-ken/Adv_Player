@@ -161,6 +161,19 @@ export interface ResolvedStartupUrl {
 }
 
 /**
+ * Parse URL query string while tolerating an accidental second '?' before player parameters
+ * (e.g. `?url=https%3A%2F%2Fnote.com%2F...%2Fn123?mode=ending&duration=45` -> `&mode=ending&duration=45`).
+ */
+export function parseNormalizedSearchParams(search: string): URLSearchParams {
+  const raw = search.startsWith('?') ? search.slice(1) : search;
+  const normalized = raw.replace(
+    /\?(?=(?:mode|duration|tmp|kiosk|minimal|compact|ui|no_intro|skip_intro|autostart|autoplay|mute|muted|loop|pack|packs)=)/gi,
+    '&'
+  );
+  return new URLSearchParams(normalized);
+}
+
+/**
  * Resolve startup target article URL from query parameters with strict priority:
  * 1. ?n=記事ID -> https://note.com/notes/{記事ID}
  * 2. ?u=URLセーフBase64 -> UTF-8 decoded URL

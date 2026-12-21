@@ -14,6 +14,7 @@ interface ShareLinkGeneratorProps {
   cinemaQuerySuffix: string;
   onTestFetch: (url: string) => void;
   onTestEndingFetch?: (url: string) => void;
+  endingTestLabel?: string;
   variant?: 'top' | 'integration';
   noteUsername?: string;
   onNoteUsernameChange?: (username: string) => void;
@@ -28,6 +29,7 @@ export default function ShareLinkGenerator({
   cinemaQuerySuffix,
   onTestFetch,
   onTestEndingFetch,
+  endingTestLabel = 'EDテスト',
   variant = 'top',
   noteUsername = DEFAULT_NOTE_USERNAME,
   onNoteUsernameChange,
@@ -138,11 +140,15 @@ export default function ShareLinkGenerator({
               onClick={() => {
                 if (links) onTestEndingFetch(links.normalizedArticleUrl);
               }}
-              className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
-              title="このURLの記事をエンディングモード（mode=ending）でテスト再生します"
+              className={`px-3.5 py-2.5 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap ${
+                endingTestLabel.startsWith('MV')
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : 'bg-indigo-600 hover:bg-indigo-700'
+              }`}
+              title="このURLの記事をエンディング（またはBPM指定時はMV）モードでテスト再生します"
             >
               <Film className="w-3.5 h-3.5" />
-              <span>EDテスト</span>
+              <span>{endingTestLabel}</span>
             </button>
           )}
         </div>

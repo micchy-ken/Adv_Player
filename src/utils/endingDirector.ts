@@ -509,3 +509,439 @@ export function buildEndingPlan(
     preloadUrls: Array.from(preloadSet),
   };
 }
+
+// =============================================================================
+// MV MODE (BPM-Synced Lyric Video when ?mode=ending&tmp=XX is specified)
+// =============================================================================
+
+export type MvBgTransition =
+  | 'hard-cut'
+  | 'diagonal-left'
+  | 'diagonal-right'
+  | 'slide-left'
+  | 'slide-right'
+  | 'slide-up';
+
+export type MvImpactFx = 'flash' | 'zoom-punch' | 'shake' | 'flash-shake';
+
+export type MvLyricStyle = 'slant-slam' | 'fast-slide' | 'vertical-cutin';
+
+export interface MvBeatCut {
+  id: string;
+  index: number;
+  startSec: number;
+  endSec: number;
+  beatCount: 1 | 2 | 4;
+  bgUrl: string;
+  prevBgUrl: string | null;
+  bgTransition: MvBgTransition;
+  impactFx: MvImpactFx;
+  zoomDir: 1 | -1;
+  panDirX: number;
+  panDirY: number;
+  character: {
+    key: string;
+    displayName: string;
+    avatarUrl: string;
+    color: string;
+    side: 'left' | 'right';
+    enterFrom: 'left' | 'right' | 'bottom';
+  } | null;
+  lyric: {
+    text: string;
+    speaker: string;
+    style: MvLyricStyle;
+    accentColor: string;
+    tiltDeg: number;
+    anchorX: 'left' | 'center' | 'right';
+    anchorY: 'top' | 'center' | 'bottom';
+    slideDir: 1 | -1;
+    verticalSide: 'left' | 'right';
+  } | null;
+}
+
+export interface MvPlan {
+  bpm: number;
+  beatSec: number;
+  totalDurationSec: number;
+  creditsDurationSec: number;
+  fadeOutDurationSec: number;
+  mainDurationSec: number;
+  cuts: MvBeatCut[];
+  ambientTracks: EndingDialogueTrack[];
+  castNames: string[];
+  preloadUrls: string[];
+}
+
+/** Extract a punchy 2–14 char lyric excerpt ideal for kinetic MV cut-ins */
+function excerptMvLyric(rawText: string, rng: () => number, preferShortVertical: boolean): string {
+  const cleaned = rawText
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[「『（(]+/, '')
+    .replace(/[」』）)]+$/, '')
+    .trim();
+
+  if (!cleaned) return '';
+
+  const clauses = cleaned
+    .split(/(?<=[。！？!?…])|(?<=、)/)
+    .map((s) => s.replace(/^[、。\s]+/, '').trim())
+    .filter((s) => s.length >= 1);
+
+  if (preferShortVertical) {
+    const shortOnes = clauses.filter((c) => c.length >= 2 && c.length <= 9);
+    if (shortOnes.length > 0) {
+      return shortOnes[Math.floor(rng() * shortOnes.length)];
+    }
+    const base = clauses[0] || cleaned;
+    const len = Math.min(base.length, 4 + Math.floor(rng() * 5)); // 4..8 chars
+    return base.slice(0, len).replace(/[、,]+$/, '');
+  }
+
+  const punchy = clauses.filter((c) => c.length >= 5 && c.length <= 14);
+  if (punchy.length > 0) {
+    return punchy[Math.floor(rng() * punchy.length)];
+  }
+
+  const base = clauses[Math.floor(rng() * Math.max(1, clauses.length))] || cleaned;
+  if (base.length <= 14) return base;
+  const targetLen = 8 + Math.floor(rng() * 6); // 8..13 chars
+  return base.slice(0, targetLen).replace(/[、,]+$/, '');
+}
+
+/**
+ * Build a BPM-synced MV / Lyric Video plan when `tmp` is a valid positive number.
+ */
+export function buildMvPlan(
+  scenario: ParsedScenario,
+  config: ScenarioConfig,
+  allConfigs: Record<string, ScenarioConfig> | undefined,
+  requestedDurationSec: number,
+  requestedBpm: number
+): MvPlan {
+  const bpm = Math.max(40, Math.min(300, requestedBpm));
+  const beatSec = 60 / bpm;
+
+  const totalDurationSec =
+    Number.isFinite(requestedDurationSec) && requestedDurationSec > 0
+      ? Math.max(10, Math.min(600, requestedDurationSec))
+      : 45;
+
+  // Target credits to occupy the final 5–6 seconds, snapping the final cut to an exact beat boundary
+  const targetMainSec = Math.max(4, totalDurationSec - 5.5);
+  let snappedMainBeats = Math.max(4, Math.round(targetMainSec / beatSec));
+  let mainDurationSec = snappedMainBeats * beatSec;
+
+  // Keep credits comfortably within [4.5s, 6.2s] (or proportional for very short durations)
+  const minCredits = Math.min(4.8, totalDurationSec * 0.32);
+  const maxCredits = Math.min(6.2, totalDurationSec * 0.48);
+  while (totalDurationSec - mainDurationSec < minCredits && snappedMainBeats > 4) {
+    snappedMainBeats -= 1;
+    mainDurationSec = snappedMainBeats * beatSec;
+  }
+  while (totalDurationSec - mainDurationSec > maxCredits && (snappedMainBeats + 1) * beatSec < totalDurationSec - 3.5) {
+    snappedMainBeats += 1;
+    mainDurationSec = snappedMainBeats * beatSec;
+  }
+
+  const creditsDurationSec = Math.max(3.5, totalDurationSec - mainDurationSec);
+  const fadeOutDurationSec = Math.min(1.25, creditsDurationSec * 0.26);
+
+  const rng = createSeededRng(`MV::${bpm}::${scenario.id}::${scenario.title}::${scenario.items.length}`);
+
+  // 1. Collect used backgrounds
+  const usedBgUrls: string[] = [];
+  const pushUniqueBg = (url: string | null | undefined) => {
+    if (!url) return;
+    if (!usedBgUrls.includes(url)) usedBgUrls.push(url);
+  };
+  let sawSceneChangeBeforeDialogue = false;
+  for (const item of scenario.items) {
+    if (item.type === 'scene-change' && item.sceneName) {
+      if (usedBgUrls.length === 0) sawSceneChangeBeforeDialogue = true;
+      pushUniqueBg(resolveSceneUrl(item.sceneName, config, allConfigs));
+    } else if (item.type === 'dialogue' && !sawSceneChangeBeforeDialogue && usedBgUrls.length === 0) {
+      pushUniqueBg(config.scenes?.['標準']);
+    }
+  }
+  if (usedBgUrls.length === 0) {
+    pushUniqueBg(config.scenes?.['標準']);
+    if (usedBgUrls.length === 0 && config.scenes) {
+      pushUniqueBg(Object.values(config.scenes).find(Boolean));
+    }
+  }
+
+  // 2. Collect deduplicated characters & cast
+  const castNames: string[] = [];
+  const castSet = new Set<string>();
+  const characterSprites: CharacterConfig[] = [];
+  const spriteKeySet = new Set<string>();
+
+  const registerCharacterName = (rawName: string) => {
+    const trimmed = rawName.trim();
+    if (!trimmed || trimmed === 'なし' || trimmed === '無し') return;
+    const { cleanName, charConfig } = resolveCharacterConfig(trimmed, config, allConfigs);
+    const displayLabel = charConfig?.displayName || cleanName || trimmed;
+    if (displayLabel && !castSet.has(displayLabel)) {
+      castSet.add(displayLabel);
+      castNames.push(displayLabel);
+    }
+    if (charConfig?.avatarUrl) {
+      const spriteId = `${charConfig.key}::${charConfig.avatarUrl}`;
+      if (!spriteKeySet.has(spriteId)) {
+        spriteKeySet.add(spriteId);
+        characterSprites.push(charConfig);
+      }
+    }
+  };
+
+  if (scenario.initialCharacters) {
+    scenario.initialCharacters.forEach(registerCharacterName);
+  }
+  scenario.items.forEach((item) => {
+    if (item.type === 'characters-change' && item.characters) {
+      item.characters.forEach(registerCharacterName);
+    }
+    if (item.speaker) {
+      registerCharacterName(item.speaker);
+    }
+  });
+
+  // 3. Collect character dialogue items (strictly exclude narration)
+  const dialogueSource: { speaker: string; text: string; color: string }[] = [];
+  for (const item of scenario.items) {
+    if (item.type !== 'dialogue') continue;
+    if (!item.speaker || !item.speaker.trim()) continue;
+    if (!item.text || !item.text.trim()) continue;
+    const { charConfig } = resolveCharacterConfig(item.speaker, config, allConfigs);
+    dialogueSource.push({
+      speaker: item.speaker.trim(),
+      text: item.text.trim(),
+      color: charConfig?.color || '#facc15',
+    });
+  }
+
+  // 4. Generate musical bar-aligned beat patterns (mix of 1-beat, 2-beat, 4-beat cuts for dynamic pacing)
+  const barPatterns: (1 | 2 | 4)[][] = [
+    [2, 2],
+    [1, 1, 2],
+    [2, 1, 1],
+    [4],
+    [1, 2, 1],
+    [2, 2],
+    [1, 1, 1, 1],
+  ];
+
+  const cutBeatsList: (1 | 2 | 4)[] = [];
+  let beatsRemaining = snappedMainBeats;
+  let patternCursor = 0;
+
+  while (beatsRemaining > 0) {
+    // Open with a confident 2-beat or 4-beat establishing cut, then alternate punchy rhythms
+    let pattern: (1 | 2 | 4)[];
+    if (patternCursor === 0) {
+      pattern = [2, 2];
+    } else {
+      pattern = barPatterns[Math.floor(rng() * barPatterns.length)];
+    }
+    patternCursor++;
+
+    for (const b of pattern) {
+      if (beatsRemaining <= 0) break;
+      if (b <= beatsRemaining) {
+        cutBeatsList.push(b);
+        beatsRemaining -= b;
+      } else if (beatsRemaining >= 2) {
+        cutBeatsList.push(2);
+        beatsRemaining -= 2;
+      } else {
+        cutBeatsList.push(1);
+        beatsRemaining -= 1;
+      }
+    }
+  }
+
+  const transitions: MvBgTransition[] = [
+    'hard-cut',
+    'diagonal-left',
+    'diagonal-right',
+    'slide-left',
+    'slide-right',
+    'slide-up',
+  ];
+  const impactModes: MvImpactFx[] = ['flash', 'zoom-punch', 'shake', 'flash-shake'];
+  const lyricStyles: MvLyricStyle[] = ['slant-slam', 'fast-slide', 'vertical-cutin'];
+
+  const cuts: MvBeatCut[] = [];
+  let cursorBeat = 0;
+  let prevBgUrl: string | null = null;
+  let prevCharIdx = -1;
+
+  cutBeatsList.forEach((beatCount, idx) => {
+    const startSec = cursorBeat * beatSec;
+    const endSec = (cursorBeat + beatCount) * beatSec;
+    cursorBeat += beatCount;
+
+    // Pick background (cycle cleanly so consecutive cuts switch scenes when >= 2 backgrounds exist)
+    const bgUrl = usedBgUrls.length > 0 ? usedBgUrls[idx % usedBgUrls.length] : '';
+
+    // Pick character (prefer matching dialogue speaker if they have a portrait, else cycle)
+    const dlgItem = dialogueSource.length > 0 ? dialogueSource[idx % dialogueSource.length] : null;
+    let selectedChar: CharacterConfig | null = null;
+    if (dlgItem) {
+      const resolved = resolveCharacterConfig(dlgItem.speaker, config, allConfigs).charConfig;
+      if (resolved?.avatarUrl) {
+        selectedChar = resolved;
+      }
+    }
+    if (!selectedChar && characterSprites.length > 0) {
+      const nextCharIdx = (prevCharIdx + 1) % characterSprites.length;
+      selectedChar = characterSprites[nextCharIdx];
+      prevCharIdx = nextCharIdx;
+    }
+
+    const side: 'left' | 'right' = idx % 2 === 0 ? 'right' : 'left';
+    const enterOptions: ('left' | 'right' | 'bottom')[] = [side, 'bottom'];
+    const enterFrom = enterOptions[Math.floor(rng() * enterOptions.length)];
+
+    // Choose lyric style & position (keep lyric balanced opposite the character for clean readability)
+    const style = lyricStyles[idx % lyricStyles.length];
+    const lyricText = dlgItem
+      ? excerptMvLyric(dlgItem.text, rng, style === 'vertical-cutin')
+      : '';
+
+    const anchorX: 'left' | 'center' | 'right' =
+      style === 'slant-slam'
+        ? rng() < 0.55
+          ? 'center'
+          : side === 'right'
+            ? 'left'
+            : 'right'
+        : side === 'right'
+          ? 'left'
+          : 'right';
+
+    const anchorYOptions: ('top' | 'center' | 'bottom')[] = ['top', 'center', 'center', 'bottom'];
+    const anchorY = anchorYOptions[Math.floor(rng() * anchorYOptions.length)];
+
+    // First cut gets crisp flash; subsequent cuts mix diagonal masks, slides, and hard cuts
+    const bgTransition: MvBgTransition =
+      idx === 0
+        ? 'hard-cut'
+        : beatCount === 1
+          ? rng() < 0.6
+            ? 'hard-cut'
+            : transitions[1 + Math.floor(rng() * (transitions.length - 1))]
+          : transitions[Math.floor(rng() * transitions.length)];
+
+    const impactFx: MvImpactFx =
+      idx === 0
+        ? 'flash'
+        : beatCount === 1
+          ? rng() < 0.5
+            ? 'flash-shake'
+            : 'flash'
+          : impactModes[Math.floor(rng() * impactModes.length)];
+
+    cuts.push({
+      id: `mv-cut-${idx}`,
+      index: idx,
+      startSec,
+      endSec,
+      beatCount,
+      bgUrl,
+      prevBgUrl,
+      bgTransition,
+      impactFx,
+      zoomDir: idx % 2 === 0 ? 1 : -1,
+      panDirX: (rng() - 0.5) * 4.0,
+      panDirY: (rng() - 0.5) * 2.5,
+      character: selectedChar
+        ? {
+            key: selectedChar.key,
+            displayName: selectedChar.displayName,
+            avatarUrl: selectedChar.avatarUrl,
+            color: selectedChar.color,
+            side,
+            enterFrom,
+          }
+        : null,
+      lyric: lyricText && dlgItem
+        ? {
+            text: lyricText,
+            speaker: dlgItem.speaker,
+            style,
+            accentColor: dlgItem.color,
+            tiltDeg: style === 'slant-slam' ? (rng() < 0.5 ? -5 : 4) : 0,
+            anchorX,
+            anchorY,
+            slideDir: side === 'right' ? 1 : -1,
+            verticalSide: side === 'right' ? 'left' : 'right',
+          }
+        : null,
+    });
+
+    prevBgUrl = bgUrl;
+  });
+
+  // 5. Ambient subtle flowing background text layer (horizontal + vertical-rl) for rich MV density
+  const ambientTracks: EndingDialogueTrack[] = [];
+  if (dialogueSource.length > 0) {
+    const ambientCount = Math.min(30, Math.max(12, Math.round(mainDurationSec / 1.5)));
+    const hLanes = [10, 26, 44, 62, 78, 18, 52, 70];
+    const vLanes = [8, 22, 38, 54, 70, 86, 15, 62];
+
+    for (let i = 0; i < ambientCount; i++) {
+      const src = dialogueSource[i % dialogueSource.length];
+      const text = excerptDialogueText(src.text, rng);
+      if (!text) continue;
+
+      const orientation: EndingTextOrientation = i % 2 === 0 ? 'horizontal' : 'vertical';
+      const sizeTier: EndingFontSizeTier = i % 3 === 0 ? 'lg' : i % 3 === 1 ? 'md' : 'sm';
+      // Faster tempo than calm Ending mode to match MV energy
+      const travelSec = Math.max(4.5, (6.5 + rng() * 5.0) * Math.min(1.2, 120 / bpm));
+      const opacity = Number((0.16 + rng() * 0.18).toFixed(2));
+      const lanePercent =
+        orientation === 'horizontal'
+          ? hLanes[i % hLanes.length]
+          : vLanes[i % vLanes.length];
+
+      const spanStart = -2.0;
+      const spanEnd = Math.max(1, mainDurationSec - 2.0);
+      const startSec = spanStart + (i / Math.max(1, ambientCount - 1)) * (spanEnd - spanStart);
+
+      ambientTracks.push({
+        id: `mv-ambient-${i}`,
+        text,
+        speaker: src.speaker,
+        orientation,
+        sizeTier,
+        opacity,
+        lanePercent,
+        startSec,
+        travelSec,
+        direction: orientation === 'horizontal' ? -1 : rng() < 0.5 ? -1 : 1,
+      });
+    }
+  }
+
+  const preloadSet = new Set<string>();
+  usedBgUrls.forEach((u) => preloadSet.add(u));
+  characterSprites.forEach((c) => {
+    if (c.avatarUrl) preloadSet.add(c.avatarUrl);
+  });
+
+  return {
+    bpm,
+    beatSec,
+    totalDurationSec,
+    creditsDurationSec,
+    fadeOutDurationSec,
+    mainDurationSec,
+    cuts,
+    ambientTracks,
+    castNames,
+    preloadUrls: Array.from(preloadSet),
+  };
+}
