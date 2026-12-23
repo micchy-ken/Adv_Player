@@ -121,6 +121,8 @@ import DoodleWizardSketchUrl from '../assets/images/sloppy_howl_boy_179759860294
 import DoodleHatterSketchUrl from '../assets/images/sloppy_sophie_doodle_1797598566706.jpg';
 import AlpineGrandpaCensoredUrl from '../assets/images/alpine_grandpa_censored_1797598342548.jpg';
 import AnimeBuddhistMonkUrl from '../assets/images/anime_buddhist_monk_1797598342951.jpg';
+import NichijoBuchoUrl from '../assets/images/nichijo_bucho_manager.jpg';
+import NichijoTanakaUrl from '../assets/images/nichijo_tanaka_employee.jpg';
 
 import GoldBokuPortraitUrl from '../assets/images/gold_boku_portrait_1797599295104.jpg';
 import GoldKanojoPortraitUrl from '../assets/images/gold_kanojo_portrait_1797599298305.jpg';
@@ -719,6 +721,20 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
         displayName: "おぼうさん",
         avatarUrl: AnimeBuddhistMonkUrl,
         color: "#78716c", // stone-500
+        position: "right"
+      },
+      "部長": {
+        key: "部長",
+        displayName: "部長",
+        avatarUrl: NichijoBuchoUrl,
+        color: "#334155", // slate-700
+        position: "left"
+      },
+      "田中君": {
+        key: "田中君",
+        displayName: "田中君",
+        avatarUrl: NichijoTanakaUrl,
+        color: "#64748b", // slate-500
         position: "right"
       }
     },
