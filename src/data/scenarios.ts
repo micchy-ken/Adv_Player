@@ -123,6 +123,7 @@ import AlpineGrandpaCensoredUrl from '../assets/images/alpine_grandpa_censored_1
 import AnimeBuddhistMonkUrl from '../assets/images/anime_buddhist_monk_1797598342951.jpg';
 import NichijoBuchoUrl from '../assets/images/nichijo_bucho_manager.jpg';
 import NichijoTanakaUrl from '../assets/images/nichijo_tanaka_employee.jpg';
+import NichijoItemKanUrl from '../assets/images/nichijo_item_kan.jpg';
 
 import GoldBokuPortraitUrl from '../assets/images/gold_boku_portrait_1797599295104.jpg';
 import GoldKanojoPortraitUrl from '../assets/images/gold_kanojo_portrait_1797599298305.jpg';
@@ -741,6 +742,13 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
     scenes: {
       "標準": AnimeHorizonBgUrl,
       "葬式会場": FuneralHallBgUrl
+    },
+    items: {
+      "完": {
+        key: "完",
+        name: "完",
+        imageUrl: NichijoItemKanUrl
+      }
     }
   },
   "金のうんこ": {
