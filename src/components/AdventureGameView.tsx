@@ -84,6 +84,7 @@ interface AdventureGameViewProps {
   onContinue?: (nextUrl: string) => void;
   cinemaMode?: boolean;
   skipTitleCard?: boolean;
+  skipEndCard?: boolean;
   minimalUI?: boolean;
   skipIntro?: boolean;
   initialAutoplay?: boolean;
@@ -194,6 +195,7 @@ export default function AdventureGameView({
   onContinue,
   cinemaMode = false,
   skipTitleCard = false,
+  skipEndCard,
   minimalUI = false,
   skipIntro = false,
   initialAutoplay = false,
@@ -221,6 +223,8 @@ export default function AdventureGameView({
   });
   const isSmartphone =
     windowSize.width < 640 || (windowSize.height < 500 && windowSize.width < 960);
+  const isPortrait = windowSize.height > windowSize.width;
+  const shouldSkipEndCard = skipEndCard !== undefined ? skipEndCard : isPortrait;
   const isPcScreen =
     !isSmartphone && windowSize.width > windowSize.height && windowSize.width >= 768;
 
@@ -1066,10 +1070,11 @@ export default function AdventureGameView({
       setIsAutoplay(false);
       setIsSkip(false);
       setIsEnded(true);
-      if (cinemaMode) {
-        // Show 2-second End card first; window.__STORY_FINISHED__ (or onStoryComplete in mode=all) fires after End card finishes
+      if (cinemaMode && !shouldSkipEndCard) {
+        // Landscape cinema mode: show 2-second End card first; window.__STORY_FINISHED__ (or onStoryComplete in mode=all) fires after End card finishes
         setCinemaPhase('end');
       } else if (onStoryCompleteRef.current) {
+        // Portrait (short-form) or non-cinema mode=all: jump straight into ED without black End card
         onStoryCompleteRef.current();
       } else if (!suppressFinishMarker && typeof window !== 'undefined') {
         window.__STORY_FINISHED__ = true;
@@ -1085,7 +1090,7 @@ export default function AdventureGameView({
     setIsTyping(false);
     setBacklog([]);
     setIsAutoplay(Boolean(initialAutoplay));
-    setCinemaPhase(cinemaMode ? 'title' : 'playing');
+    setCinemaPhase(cinemaMode && !skipTitleCard ? 'title' : 'playing');
     if (typeof window !== 'undefined') {
       window.__STORY_FINISHED__ = false;
     }
