@@ -83,6 +83,7 @@ interface AdventureGameViewProps {
   onClose: () => void;
   onContinue?: (nextUrl: string) => void;
   cinemaMode?: boolean;
+  skipTitleCard?: boolean;
   minimalUI?: boolean;
   skipIntro?: boolean;
   initialAutoplay?: boolean;
@@ -192,6 +193,7 @@ export default function AdventureGameView({
   onClose,
   onContinue,
   cinemaMode = false,
+  skipTitleCard = false,
   minimalUI = false,
   skipIntro = false,
   initialAutoplay = false,
@@ -211,7 +213,7 @@ export default function AdventureGameView({
   const [isEnded, setIsEnded] = useState(false);
   const [canClose, setCanClose] = useState(false);
   const [cinemaPhase, setCinemaPhase] = useState<'title' | 'playing' | 'end'>(() =>
-    cinemaMode ? 'title' : 'playing'
+    cinemaMode && !skipTitleCard ? 'title' : 'playing'
   );
   const [windowSize, setWindowSize] = useState({
     width: typeof window !== 'undefined' ? window.innerWidth : 1024,
@@ -285,9 +287,9 @@ export default function AdventureGameView({
       setIsSkip(false);
       setIsAutoplay(Boolean(initialAutoplay));
       setIsStarted(Boolean(skipIntro || cinemaMode));
-      setCinemaPhase(cinemaMode ? 'title' : 'playing');
+      setCinemaPhase(cinemaMode && !skipTitleCard ? 'title' : 'playing');
     }
-  }, [scenario, cinemaMode, skipIntro, initialAutoplay]);
+  }, [scenario, cinemaMode, skipTitleCard, skipIntro, initialAutoplay]);
 
   // Index of the first dialogue message in the scenario (for cinemaMode +1s first message hold)
   const firstDialogueIndex = useMemo(

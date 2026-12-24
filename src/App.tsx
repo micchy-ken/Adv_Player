@@ -318,15 +318,16 @@ export default function App() {
     durationSec: number;
     bpm: number | null;
   } | null>(null);
-  const [allModePhase, setAllModePhase] = useState<'story' | 'ending'>('story');
+  const [allModePhase, setAllModePhase] = useState<'avant' | 'story' | 'ending'>('story');
 
-  // Playback command query options (?mode=cinema / ?mode=ending&duration=45&tmp=128 / ?mode=all&duration=45&tmp=128 / ?mode=auto / ?kiosk=1)
+  // Playback command query options (?mode=cinema&avant=5 / ?mode=ending&duration=45&tmp=128 / ?mode=all&duration=45&avant=8 / ?mode=auto / ?kiosk=1)
   const [playerOptions, setPlayerOptions] = useState<{
     cinemaMode: boolean;
     endingMode: boolean;
     allMode: boolean;
     endingDurationSec: number;
     endingBpm: number | null;
+    avantDurationSec: number | null;
     minimalUI: boolean;
     skipIntro: boolean;
     initialAutoplay: boolean;
@@ -339,6 +340,7 @@ export default function App() {
       allMode: false,
       endingDurationSec: 45,
       endingBpm: null as number | null,
+      avantDurationSec: null as number | null,
       minimalUI: false,
       skipIntro: false,
       initialAutoplay: false,
@@ -375,6 +377,13 @@ export default function App() {
         ? Math.max(40, Math.min(300, parsedTmp))
         : null;
 
+    const rawAvant = sp.get('avant')?.trim() ?? '';
+    const parsedAvant = rawAvant !== '' ? Number(rawAvant) : NaN;
+    const avantDurationSec =
+      Number.isFinite(parsedAvant) && parsedAvant > 0
+        ? Math.max(5, Math.min(15, Math.round(parsedAvant)))
+        : null;
+
     const isPresetAutoMinimal =
       cinemaMode ||
       endingMode ||
@@ -407,6 +416,7 @@ export default function App() {
       allMode,
       endingDurationSec,
       endingBpm,
+      avantDurationSec,
       minimalUI,
       skipIntro,
       initialAutoplay,
@@ -458,11 +468,17 @@ export default function App() {
     return false;
   });
 
-  const startPlayingScenario = (parsed: ParsedScenario) => {
+  const startPlayingScenario = (
+    parsed: ParsedScenario,
+    initialPhaseOverride?: 'avant' | 'story'
+  ) => {
     if (typeof window !== 'undefined') {
       window.__STORY_FINISHED__ = false;
     }
-    setAllModePhase('story');
+    const nextPhase =
+      initialPhaseOverride ??
+      (!playerOptions.endingMode && playerOptions.avantDurationSec !== null ? 'avant' : 'story');
+    setAllModePhase(nextPhase);
     setActivePlayScenario(parsed);
     setLastPlayedScenario(parsed);
     setShowReferrerEndScreen(false);
@@ -973,7 +989,7 @@ export default function App() {
     const handlePostMessage = async (event: MessageEvent) => {
       // Validate incoming data schema
       if (event.data && typeof event.data === 'object') {
-        const { action, content, blogText, payload, mode, duration, tmp, minimal, minimalUI, skipIntro, noIntro, autoplay, mute, loop, pack, packs } = event.data;
+        const { action, content, blogText, payload, mode, duration, tmp, avant, minimal, minimalUI, skipIntro, noIntro, autoplay, mute, loop, pack, packs } = event.data;
         const targetContent = content || blogText || payload;
 
         const messagePackUrls: string[] = [];
@@ -998,11 +1014,22 @@ export default function App() {
           const parsedMsgDuration = duration !== undefined ? Number(duration) : NaN;
           const rawMsgTmp = tmp !== undefined && tmp !== null ? String(tmp).trim() : '';
           const parsedMsgTmp = rawMsgTmp !== '' ? Number(rawMsgTmp) : NaN;
+          const rawMsgAvant = avant !== undefined && avant !== null ? String(avant).trim() : '';
+          const parsedMsgAvant = rawMsgAvant !== '' ? Number(rawMsgAvant) : NaN;
+          const nextAvantDurationSec =
+            avant !== undefined
+              ? Number.isFinite(parsedMsgAvant) && parsedMsgAvant > 0
+                ? Math.max(5, Math.min(15, Math.round(parsedMsgAvant)))
+                : null
+              : mode !== undefined
+                ? null
+                : playerOptions.avantDurationSec;
           if (
             isPreset ||
             mode !== undefined ||
             duration !== undefined ||
             tmp !== undefined ||
+            avant !== undefined ||
             minimal !== undefined ||
             minimalUI !== undefined ||
             skipIntro !== undefined ||
@@ -1025,6 +1052,7 @@ export default function App() {
                     ? Math.max(40, Math.min(300, parsedMsgTmp))
                     : null
                   : prev.endingBpm,
+              avantDurationSec: nextAvantDurationSec,
               minimalUI: minimalUI ?? minimal ?? (isPreset ? true : prev.minimalUI),
               skipIntro: skipIntro ?? noIntro ?? (isPreset ? true : prev.skipIntro),
               initialAutoplay: autoplay ?? (isPreset ? true : prev.initialAutoplay),
@@ -1035,7 +1063,11 @@ export default function App() {
 
           const parsed = parseBlogContent(targetContent);
           if (parsed && parsed.length > 0) {
-            startPlayingScenario(parsed[0]);
+            const effectiveIsEnding = mode !== undefined ? isEnding : playerOptions.endingMode;
+            startPlayingScenario(
+              parsed[0],
+              !effectiveIsEnding && nextAvantDurationSec !== null ? 'avant' : 'story'
+            );
           }
         }
       }
@@ -1183,6 +1215,11 @@ export default function App() {
     (endingPreviewOverride?.active && endingPreviewOverride.mode === 'ending') ||
       (!endingPreviewOverride?.active && playerOptions.endingMode)
   );
+  const activeAvantDurationSec = endingPreviewOverride?.active
+    ? null
+    : playerOptions.avantDurationSec;
+  const shouldRenderAvantPhase =
+    !isDirectEndingModeActive && activeAvantDurationSec !== null && allModePhase === 'avant';
   const shouldRenderEndingPhase =
     isDirectEndingModeActive || (isAllModeActive && allModePhase === 'ending');
   const effectiveCinemaMode = playerOptions.cinemaMode || isAllModeActive;
@@ -1262,14 +1299,29 @@ export default function App() {
     return (
       <div
         className={`bg-zinc-950 text-white flex flex-col items-center justify-center font-sans selection:bg-emerald-500 selection:text-white relative overflow-hidden ${
-          effectiveCinemaMode || shouldRenderEndingPhase ? 'w-[100vw] h-[100vh] max-w-none' : 'min-h-screen'
+          effectiveCinemaMode || shouldRenderEndingPhase || shouldRenderAvantPhase
+            ? 'w-[100vw] h-[100vh] max-w-none'
+            : 'min-h-screen'
         }`}
         id="app-root-referrer-mode"
       >
-        {/* Full-Screen Conversation Game View (or independent Anime ED / MV view; mode=all chains both) */}
+        {/* Full-Screen Conversation Game View (optional Avant -> Story -> optional ED) */}
         <AnimatePresence>
           {activePlayScenario && (
-            shouldRenderEndingPhase ? (
+            shouldRenderAvantPhase && activeAvantDurationSec !== null ? (
+              <TeaserFlashView
+                scenario={activePlayScenario}
+                config={resolvedConfig}
+                allConfigs={scenarios}
+                durationSec={activeAvantDurationSec}
+                bpm={activeEndingBpm}
+                minimalUI={activeEndingMinimalUI}
+                loop={false}
+                suppressFinishMarker={true}
+                onComplete={() => setAllModePhase('story')}
+                onClose={handleClosePlayer}
+              />
+            ) : shouldRenderEndingPhase ? (
               activeEndingVariant === 'teaser' ? (
                 <TeaserFlashView
                   scenario={activePlayScenario}
@@ -1309,6 +1361,7 @@ export default function App() {
                 config={resolvedConfig}
                 allConfigs={scenarios}
                 cinemaMode={effectiveCinemaMode}
+                skipTitleCard={activeAvantDurationSec !== null}
                 minimalUI={effectiveStoryMinimalUI}
                 skipIntro={effectiveStorySkipIntro}
                 initialAutoplay={effectiveStoryAutoplay}
@@ -1760,10 +1813,23 @@ export default function App() {
         )}
       </div>
 
-      {/* Full-Screen Conversation Game Overlay component (or Anime ED / MV view; mode=all chains both) */}
+      {/* Full-Screen Conversation Game Overlay component (optional Avant -> Story -> optional ED) */}
       <AnimatePresence>
         {activePlayScenario && (
-          shouldRenderEndingPhase ? (
+          shouldRenderAvantPhase && activeAvantDurationSec !== null ? (
+            <TeaserFlashView
+              scenario={activePlayScenario}
+              config={resolvedConfig}
+              allConfigs={scenarios}
+              durationSec={activeAvantDurationSec}
+              bpm={activeEndingBpm}
+              minimalUI={activeEndingMinimalUI}
+              loop={false}
+              suppressFinishMarker={true}
+              onComplete={() => setAllModePhase('story')}
+              onClose={handleClosePlayer}
+            />
+          ) : shouldRenderEndingPhase ? (
             activeEndingVariant === 'teaser' ? (
               <TeaserFlashView
                 scenario={activePlayScenario}
@@ -1803,6 +1869,7 @@ export default function App() {
               config={resolvedConfig}
               allConfigs={scenarios}
               cinemaMode={effectiveCinemaMode}
+              skipTitleCard={activeAvantDurationSec !== null}
               minimalUI={effectiveStoryMinimalUI}
               skipIntro={effectiveStorySkipIntro}
               initialAutoplay={effectiveStoryAutoplay}

@@ -22,6 +22,8 @@ interface TeaserFlashViewProps {
   bpm?: number | null;
   minimalUI?: boolean;
   loop?: boolean;
+  suppressFinishMarker?: boolean;
+  onComplete?: () => void;
   onClose: () => void;
 }
 
@@ -107,6 +109,8 @@ export default function TeaserFlashView({
   bpm = null,
   minimalUI = true,
   loop = false,
+  suppressFinishMarker = false,
+  onComplete,
   onClose,
 }: TeaserFlashViewProps) {
   const plan = useMemo(
@@ -200,6 +204,11 @@ export default function TeaserFlashView({
     return Array.from(set);
   }, [plan.preloadBgUrls, plan.preloadCharUrls, resolvedBgUrls, resolvedCharUrls]);
 
+  const onCompleteRef = useRef(onComplete);
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
+
   // Absolute-time clock anchored to performance.now()
   useEffect(() => {
     if (!isReady) return;
@@ -216,7 +225,7 @@ export default function TeaserFlashView({
 
         if (!finishedSignaledRef.current) {
           finishedSignaledRef.current = true;
-          if (typeof window !== 'undefined') {
+          if (!suppressFinishMarker && typeof window !== 'undefined') {
             window.__STORY_FINISHED__ = true;
             window.dispatchEvent(
               new CustomEvent('story:finished', {
@@ -241,9 +250,13 @@ export default function TeaserFlashView({
               })
             );
           }
+          if (onCompleteRef.current) {
+            onCompleteRef.current();
+            return;
+          }
         }
 
-        if (loop) {
+        if (loop && !onCompleteRef.current) {
           finishedSignaledRef.current = false;
           if (typeof window !== 'undefined') {
             window.__STORY_FINISHED__ = false;
