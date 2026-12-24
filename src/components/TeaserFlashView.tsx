@@ -22,6 +22,7 @@ interface TeaserFlashViewProps {
   bpm?: number | null;
   minimalUI?: boolean;
   loop?: boolean;
+  omitOutroBranding?: boolean;
   suppressFinishMarker?: boolean;
   onComplete?: () => void;
   onClose: () => void;
@@ -109,13 +110,17 @@ export default function TeaserFlashView({
   bpm = null,
   minimalUI = true,
   loop = false,
+  omitOutroBranding = false,
   suppressFinishMarker = false,
   onComplete,
   onClose,
 }: TeaserFlashViewProps) {
   const plan = useMemo(
-    () => buildTeaserFlashPlan(scenario, config, allConfigs, durationSec, bpm),
-    [scenario, config, allConfigs, durationSec, bpm]
+    () =>
+      buildTeaserFlashPlan(scenario, config, allConfigs, durationSec, bpm, {
+        omitOutroBranding,
+      }),
+    [scenario, config, allConfigs, durationSec, bpm, omitOutroBranding]
   );
 
   const [isReady, setIsReady] = useState(false);

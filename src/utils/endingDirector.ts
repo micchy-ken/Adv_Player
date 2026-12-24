@@ -2231,15 +2231,17 @@ export function buildTeaserFlashPlan(
   config: ScenarioConfig,
   allConfigs: Record<string, ScenarioConfig> | undefined,
   requestedDurationSec: number,
-  requestedBpm?: number | null
+  requestedBpm?: number | null,
+  options?: { omitOutroBranding?: boolean }
 ): TeaserFlashPlan {
   // Enforce 5s minimum duration whenever a numeric duration <= 5 is requested
   const totalDurationSec = Number.isFinite(requestedDurationSec)
     ? Math.max(5, Math.min(15, requestedDurationSec))
     : 12;
 
-  // Exception rule for Avant / Cold Open (duration <= 8s): omit all end credits
-  const isAvantMode = totalDurationSec <= 8;
+  const omitOutroBranding = Boolean(options?.omitOutroBranding);
+  // Exception rule for Avant / Cold Open (duration <= 8s, or opening avant before story): omit all end credits
+  const isAvantMode = omitOutroBranding || totalDurationSec <= 8;
 
   const bpm =
     requestedBpm && Number.isFinite(requestedBpm) && requestedBpm > 0
@@ -2247,18 +2249,21 @@ export function buildTeaserFlashPlan(
       : null;
 
   // Phase boundaries:
-  // - Avant (<= 8s): compact opening slam + continuous flash montage all the way to totalDurationSec,
-  //   with a 1.2–1.5s "制作・著作 / Towaz" slam-in overlay at the end (no cast credits, no dead stop)
-  // - Standard Teaser (9–15s): Opening ~15% (1.4–2.2s) + Flash (15%–80%) + Credits ~20% (2.0–3.0s)
+  // - Opening Avant (omitOutroBranding=true): compact opening slam + continuous flash montage all the way
+  //   to totalDurationSec without "制作・著作 / Towaz" or end credits, handing straight into story
+  // - Standalone Avant (<= 8s): compact opening slam + continuous flash montage + final 1.2–1.5s Towaz slam-in
+  // - Standalone Standard Teaser (9–15s): Opening ~15% + Flash (15%–80%) + Credits ~20%
   const introEndSec = isAvantMode
     ? Number(Math.max(0.9, Math.min(1.35, totalDurationSec * 0.21)).toFixed(3))
     : Number(Math.max(1.0, Math.min(2.2, totalDurationSec * 0.15)).toFixed(3));
-  const avantSlamDurationSec = isAvantMode
-    ? Number(Math.max(1.2, Math.min(1.5, totalDurationSec * 0.24)).toFixed(3))
-    : 0;
-  const avantSlamStartSec = isAvantMode
-    ? Number(Math.max(introEndSec + 0.8, totalDurationSec - avantSlamDurationSec).toFixed(3))
-    : null;
+  const avantSlamDurationSec =
+    isAvantMode && !omitOutroBranding
+      ? Number(Math.max(1.2, Math.min(1.5, totalDurationSec * 0.24)).toFixed(3))
+      : 0;
+  const avantSlamStartSec =
+    isAvantMode && !omitOutroBranding
+      ? Number(Math.max(introEndSec + 0.8, totalDurationSec - avantSlamDurationSec).toFixed(3))
+      : null;
   const creditsDurationSec = isAvantMode
     ? 0
     : Number(Math.max(1.8, Math.min(3.0, totalDurationSec * 0.2)).toFixed(3));

@@ -362,7 +362,6 @@ export default function App() {
 
     const modeParam = (sp.get('mode') || '').trim().toLowerCase();
     const allMode = modeParam === 'all';
-    const cinemaMode = modeParam === 'cinema' || allMode;
     const endingMode = modeParam === 'ending';
     const rawDuration = sp.get('duration')?.trim() ?? '';
     const parsedDuration = rawDuration !== '' ? Number(rawDuration) : NaN;
@@ -383,6 +382,9 @@ export default function App() {
       Number.isFinite(parsedAvant) && parsedAvant > 0
         ? Math.max(5, Math.min(15, Math.round(parsedAvant)))
         : null;
+    // アバン指定時は本編を必ずシネマモード（自動再生・UI最小）で繋ぐ
+    const cinemaMode =
+      modeParam === 'cinema' || allMode || (!endingMode && avantDurationSec !== null);
 
     const isPresetAutoMinimal =
       cinemaMode ||
@@ -1024,8 +1026,10 @@ export default function App() {
               : mode !== undefined
                 ? null
                 : playerOptions.avantDurationSec;
+          const forceCinemaByAvant = !isEnding && nextAvantDurationSec !== null;
+          const effectiveMsgPreset = isPreset || forceCinemaByAvant;
           if (
-            isPreset ||
+            effectiveMsgPreset ||
             mode !== undefined ||
             duration !== undefined ||
             tmp !== undefined ||
@@ -1039,7 +1043,12 @@ export default function App() {
             loop !== undefined
           ) {
             setPlayerOptions((prev) => ({
-              cinemaMode: mode !== undefined ? isCinema : prev.cinemaMode,
+              cinemaMode:
+                forceCinemaByAvant
+                  ? true
+                  : mode !== undefined
+                    ? isCinema
+                    : prev.cinemaMode,
               endingMode: mode !== undefined ? isEnding : prev.endingMode,
               allMode: mode !== undefined ? isAll : prev.allMode,
               endingDurationSec:
@@ -1053,9 +1062,9 @@ export default function App() {
                     : null
                   : prev.endingBpm,
               avantDurationSec: nextAvantDurationSec,
-              minimalUI: minimalUI ?? minimal ?? (isPreset ? true : prev.minimalUI),
-              skipIntro: skipIntro ?? noIntro ?? (isPreset ? true : prev.skipIntro),
-              initialAutoplay: autoplay ?? (isPreset ? true : prev.initialAutoplay),
+              minimalUI: minimalUI ?? minimal ?? (effectiveMsgPreset ? true : prev.minimalUI),
+              skipIntro: skipIntro ?? noIntro ?? (effectiveMsgPreset ? true : prev.skipIntro),
+              initialAutoplay: autoplay ?? (effectiveMsgPreset ? true : prev.initialAutoplay),
               initialMuted: mute ?? prev.initialMuted,
               loop: loop ?? prev.loop,
             }));
@@ -1317,6 +1326,7 @@ export default function App() {
                 bpm={activeEndingBpm}
                 minimalUI={activeEndingMinimalUI}
                 loop={false}
+                omitOutroBranding={true}
                 suppressFinishMarker={true}
                 onComplete={() => setAllModePhase('story')}
                 onClose={handleClosePlayer}
@@ -1825,6 +1835,7 @@ export default function App() {
               bpm={activeEndingBpm}
               minimalUI={activeEndingMinimalUI}
               loop={false}
+              omitOutroBranding={true}
               suppressFinishMarker={true}
               onComplete={() => setAllModePhase('story')}
               onClose={handleClosePlayer}
