@@ -1371,7 +1371,7 @@ export default function App() {
                 config={resolvedConfig}
                 allConfigs={scenarios}
                 cinemaMode={effectiveCinemaMode}
-                skipTitleCard={activeAvantDurationSec !== null}
+                titleCardVariant={activeAvantDurationSec !== null ? 'translucent-brief' : 'solid'}
                 minimalUI={effectiveStoryMinimalUI}
                 skipIntro={effectiveStorySkipIntro}
                 initialAutoplay={effectiveStoryAutoplay}
@@ -1880,7 +1880,7 @@ export default function App() {
               config={resolvedConfig}
               allConfigs={scenarios}
               cinemaMode={effectiveCinemaMode}
-              skipTitleCard={activeAvantDurationSec !== null}
+              titleCardVariant={activeAvantDurationSec !== null ? 'translucent-brief' : 'solid'}
               minimalUI={effectiveStoryMinimalUI}
               skipIntro={effectiveStorySkipIntro}
               initialAutoplay={effectiveStoryAutoplay}

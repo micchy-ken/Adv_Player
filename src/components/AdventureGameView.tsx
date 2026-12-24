@@ -84,6 +84,7 @@ interface AdventureGameViewProps {
   onContinue?: (nextUrl: string) => void;
   cinemaMode?: boolean;
   skipTitleCard?: boolean;
+  titleCardVariant?: 'solid' | 'translucent-brief';
   skipEndCard?: boolean;
   minimalUI?: boolean;
   skipIntro?: boolean;
@@ -195,6 +196,7 @@ export default function AdventureGameView({
   onContinue,
   cinemaMode = false,
   skipTitleCard = false,
+  titleCardVariant = 'solid',
   skipEndCard,
   minimalUI = false,
   skipIntro = false,
@@ -770,8 +772,9 @@ export default function AdventureGameView({
       ...Array.from(itemUrls).map((url) => ({ url, options: ITEM_OPTIMIZE_OPTIONS })),
     ];
 
+    const minDisplayMs = titleCardVariant === 'translucent-brief' ? 900 : 1500;
     const minDisplayPromise = new Promise<void>((resolve) => {
-      minTimer = setTimeout(resolve, 1500);
+      minTimer = setTimeout(resolve, minDisplayMs);
     });
     const maxWaitPromise = new Promise<void>((resolve) => {
       maxTimer = setTimeout(resolve, 20000);
@@ -792,7 +795,7 @@ export default function AdventureGameView({
       if (minTimer) clearTimeout(minTimer);
       if (maxTimer) clearTimeout(maxTimer);
     };
-  }, [cinemaMode, cinemaPhase, scenario, config, allConfigs, findCharacterConfig]);
+  }, [cinemaMode, cinemaPhase, titleCardVariant, scenario, config, allConfigs, findCharacterConfig]);
 
   const onStoryCompleteRef = useRef(onStoryComplete);
   useEffect(() => {
@@ -1481,23 +1484,41 @@ export default function AdventureGameView({
         {cinemaMode && cinemaPhase === 'title' && (
           <motion.div
             key="cinema-title-card"
-            initial={{ opacity: 1 }}
+            initial={titleCardVariant === 'translucent-brief' ? { opacity: 0 } : { opacity: 1 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.45, ease: 'easeInOut' }}
-            className="absolute inset-0 z-[110] flex items-center justify-center bg-black px-[7vw] text-center select-none cursor-default"
+            transition={{
+              duration: titleCardVariant === 'translucent-brief' ? 0.28 : 0.45,
+              ease: 'easeInOut',
+            }}
+            className={`absolute inset-0 z-[110] flex items-center justify-center px-[7vw] text-center select-none cursor-default ${
+              titleCardVariant === 'translucent-brief'
+                ? 'bg-black/55 backdrop-blur-[3px]'
+                : 'bg-black'
+            }`}
             id="cinema-title-card-overlay"
             onClick={(e) => e.stopPropagation()}
           >
             <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={
+                titleCardVariant === 'translucent-brief'
+                  ? { opacity: 0, scale: 0.96, y: 6 }
+                  : { opacity: 0, y: 8 }
+              }
+              animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.45, ease: 'easeOut' }}
+              transition={{
+                duration: titleCardVariant === 'translucent-brief' ? 0.24 : 0.45,
+                ease: 'easeOut',
+              }}
               style={{
                 gap: `${showCinemaAssetName ? cinemaTitleLayout.gapPx * 0.5 : cinemaTitleLayout.gapPx}px`,
               }}
-              className="flex flex-col items-center justify-center max-w-[86vw]"
+              className={`flex flex-col items-center justify-center max-w-[86vw] ${
+                titleCardVariant === 'translucent-brief'
+                  ? 'drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]'
+                  : ''
+              }`}
             >
               {showCinemaAssetName && (
                 <>
