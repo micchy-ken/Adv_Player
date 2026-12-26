@@ -668,30 +668,6 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
       "勉強部屋": StudyRoomBgUrl
     }
   },
-  "妄想会見": {
-    id: "妄想会見",
-    themeColor: "indigo",
-    characters: {
-      "社長": {
-        key: "社長",
-        displayName: "社長",
-        avatarUrl: PresidentWhiteSuitUrl,
-        color: "#d97706", // amber-600
-        position: "left"
-      },
-      "女記者": {
-        key: "女記者",
-        displayName: "女記者",
-        avatarUrl: FemaleReporterGlassesUrl,
-        color: "#2563eb", // blue-600
-        position: "right"
-      }
-    },
-    scenes: {
-      "標準": PressConferenceBgUrl,
-      "会見会場": PressConferenceBgUrl
-    }
-  },
   "日常ガチャ": {
     id: "日常ガチャ",
     themeColor: "slate",
@@ -737,11 +713,26 @@ export const DEFAULT_SCENARIOS: Record<string, ScenarioConfig> = {
         avatarUrl: NichijoTanakaUrl,
         color: "#64748b", // slate-500
         position: "right"
+      },
+      "社長": {
+        key: "社長",
+        displayName: "社長",
+        avatarUrl: PresidentWhiteSuitUrl,
+        color: "#d97706", // amber-600
+        position: "left"
+      },
+      "女記者": {
+        key: "女記者",
+        displayName: "女記者",
+        avatarUrl: FemaleReporterGlassesUrl,
+        color: "#2563eb", // blue-600
+        position: "right"
       }
     },
     scenes: {
       "標準": AnimeHorizonBgUrl,
-      "葬式会場": FuneralHallBgUrl
+      "葬式会場": FuneralHallBgUrl,
+      "会見会場": PressConferenceBgUrl
     },
     items: {
       "完": {

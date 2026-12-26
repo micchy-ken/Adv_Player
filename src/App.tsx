@@ -246,7 +246,7 @@ export default function App() {
   const scenarios = React.useMemo(() => {
     const merged: Record<string, ScenarioConfig> = { ...DEFAULT_SCENARIOS };
     for (const [id, savedConfig] of Object.entries(storedScenarios) as [string, ScenarioConfig][]) {
-      if (id === '異世界オーガニックカレー') continue;
+      if (id === '異世界オーガニックカレー' || id === '妄想会見') continue;
       if (merged[id]) {
         merged[id] = {
           ...merged[id],
