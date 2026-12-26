@@ -1093,15 +1093,33 @@ export function buildMvPlan(
   // Full-version MV activates automatically when duration >= 61 seconds
   const isFullVersion = totalDurationSec >= 61;
 
-  // No ending credits sequence in MV mode: run MV visuals across the full duration
-  const creditsDurationSec = 0;
+  // Target credits window: 6–8s for Full Version (prefer 7.0s), 5–6s for Short Version (prefer 5.5s)
+  const targetCredits = isFullVersion ? 7.0 : 5.5;
+  const targetMainSec = Math.max(4, totalDurationSec - targetCredits);
+  let snappedMainBeats = isFullVersion
+    ? Math.max(16, Math.round(targetMainSec / beatSec))
+    : Math.max(12, Math.round(targetMainSec / (beatSec * 4)) * 4);
+  let mainDurationSec = snappedMainBeats * beatSec;
+
+  const beatStepUnit = isFullVersion ? 1 : 4;
+  const minCredits = isFullVersion ? 6.0 : Math.min(4.2, totalDurationSec * 0.28);
+  const maxCredits = isFullVersion ? 8.0 : Math.min(6.8, totalDurationSec * 0.46);
+  while (totalDurationSec - mainDurationSec < minCredits && snappedMainBeats > Math.max(12, beatStepUnit * 2)) {
+    snappedMainBeats -= beatStepUnit;
+    mainDurationSec = snappedMainBeats * beatSec;
+  }
+  while (
+    totalDurationSec - mainDurationSec > maxCredits &&
+    (snappedMainBeats + beatStepUnit) * beatSec < totalDurationSec - (isFullVersion ? 5.8 : 3.4)
+  ) {
+    snappedMainBeats += beatStepUnit;
+    mainDurationSec = snappedMainBeats * beatSec;
+  }
+
+  const creditsDurationSec = Math.max(3.5, totalDurationSec - mainDurationSec);
   const fadeOutDurationSec = isFullVersion
-    ? Math.min(1.5, totalDurationSec * 0.08)
-    : Math.min(1.2, totalDurationSec * 0.12);
-  const snappedMainBeats = isFullVersion
-    ? Math.max(20, Math.ceil(totalDurationSec / beatSec))
-    : Math.max(12, Math.ceil(totalDurationSec / (beatSec * 4)) * 4);
-  let mainDurationSec = totalDurationSec;
+    ? Math.min(1.8, creditsDurationSec * 0.28)
+    : Math.min(1.35, creditsDurationSec * 0.28);
 
   const rng = createSeededRng(
     `MV4::${isFullVersion ? 'FULL' : 'SHORT_CALM'}::${bpm}::${scenario.id}::${scenario.title}::${scenario.items.length}`
@@ -1213,23 +1231,22 @@ export function buildMvPlan(
 
   if (isFullVersion) {
     // -------------------------------------------------------------------------
-    // FULL-VERSION MV STRUCTURE (duration >= 61s, no ending credits screen)
+    // FULL-VERSION 4-PHASE STRUCTURE + BLACK CREDITS (duration >= 61s)
     // 1. Intro (fixed 8 beats): Pure Title + smooth scrolling background only (no chars/ambient)
     // 2. Verse (to ~40%)      : First-half dialogues, 4-beat cuts, higher B & C ratio
     // 3. Chorus (40%–75%)     : Mid-to-late dialogues, 2-beat cuts, high energy FX & close-ups
-    // 4. Interlude (75%–end)  : No lyric cut-ins, quiet BG + char + ambient flowing text
-    // 5. Outro Finale         : Final 4-beat climax punchline right before gentle fade-out
+    // 4. Interlude (75%–end)  : Quiet BG + char + ambient flowing text -> smooth into black credits
+    //    (No pre-credits climax/buildup outro-finale cut)
     // -------------------------------------------------------------------------
-    const totalBeatsApprox = snappedMainBeats;
-    const finaleBeats: 4 = 4;
-    const bodyBeats = Math.max(16, snappedMainBeats - finaleBeats);
+    const totalBeatsApprox = totalDurationSec / beatSec;
+    const bodyBeats = Math.max(16, snappedMainBeats);
 
     // Strictly fix Intro to 8 beats regardless of BPM
     const introEndBeat = 8;
     let verseEndBeat = Math.max(introEndBeat + 8, Math.round((totalBeatsApprox * 0.4) / 4) * 4);
     let chorusEndBeat = Math.max(verseEndBeat + 8, Math.round((totalBeatsApprox * 0.75) / 2) * 2);
 
-    // Guarantee room for Interlude (at least 4–8 beats) before the 4-beat Outro Finale
+    // Guarantee room for calm Interlude (at least 4–8 beats) before credits
     const minInterludeBeats = Math.max(4, Math.round((totalBeatsApprox * 0.1) / 4) * 4);
     if (chorusEndBeat > bodyBeats - minInterludeBeats) {
       chorusEndBeat = Math.max(verseEndBeat + 4, bodyBeats - minInterludeBeats);
@@ -1270,7 +1287,7 @@ export function buildMvPlan(
       }
     };
 
-    // Phase 1: Intro (<= 6.0s) — single continuous title + background scroll cut (no characters)
+    // Phase 1: Intro (fixed 8 beats) — single continuous title + background scroll cut (no characters)
     plannedSlots.push({
       beatCount: introEndBeat,
       phase: 'intro',
@@ -1279,22 +1296,13 @@ export function buildMvPlan(
       phrase: null,
       chronoRatio: 0,
     });
-    // Phase 2: Verse (15%–40%) — strictly 4-beat cuts
+    // Phase 2: Verse — strictly 4-beat cuts
     pushPhaseBeats(verseEndBeat - introEndBeat, 'verse', 4);
-    // Phase 3: Chorus (40%–75%) — strictly 2-beat cuts
+    // Phase 3: Chorus — strictly 2-beat cuts
     pushPhaseBeats(chorusEndBeat - verseEndBeat, 'chorus', 2);
-    // Phase 4: Interlude (75%–90%) — slow 8-beat / 4-beat cool-down cuts
+    // Phase 4: Interlude — slow 8-beat / 4-beat cool-down cuts straight into black credits
     const interludeBeats = Math.max(4, bodyBeats - chorusEndBeat);
     pushPhaseBeats(interludeBeats, 'interlude', interludeBeats >= 16 ? 8 : 4);
-    // Phase 5a: Outro Finale — single iconic 4-beat climax punchline right before credits
-    plannedSlots.push({
-      beatCount: finaleBeats,
-      phase: 'outro-finale',
-      composition: hasChars ? 'char-lyric' : 'bg-lyric',
-      isFinaleCut: true,
-      phrase: null,
-      chronoRatio: 1,
-    });
 
     // Assign Verse & Chorus composition ratios
     let versePrev: MvCutComposition | null = null;
@@ -1341,28 +1349,22 @@ export function buildMvPlan(
     });
 
     // Assign natural 4–18 char scenario phrases by act (prioritizing ！/？ emotional lines):
-    // - Finale phrase scored from the last ~25% of the pool
     // - Verse lyric cuts uniformly sample first half
-    // - Chorus lyric cuts uniformly sample mid-to-late half
+    // - Chorus lyric cuts uniformly sample second half
     const verseLyricSlots = plannedSlots.filter(
       (s) => s.phase === 'verse' && s.composition !== 'char-only'
     );
     const chorusLyricSlots = plannedSlots.filter(
       (s) => s.phase === 'chorus' && s.composition !== 'char-only'
     );
-    const neededFullPhrases = verseLyricSlots.length + chorusLyricSlots.length + 1;
+    const neededFullPhrases = verseLyricSlots.length + chorusLyricSlots.length;
     mvPhrasePool = buildMvPhrasePool(dialogueSource, neededFullPhrases);
 
     if (mvPhrasePool.length > 0) {
-      const finalePick = pickFinalePhrase(mvPhrasePool, dialogueSource.length);
-      const bestFinaleIdx = finalePick ? finalePick.index : mvPhrasePool.length - 1;
-      const finalePhrase = finalePick ? finalePick.candidate : mvPhrasePool[mvPhrasePool.length - 1];
-
-      const bodyPool = mvPhrasePool.slice(0, Math.max(1, bestFinaleIdx));
-      const splitIdx = Math.max(0, Math.floor((bodyPool.length - 1) * 0.45));
-      const versePool = bodyPool.slice(0, splitIdx + 1);
+      const splitIdx = Math.max(0, Math.floor((mvPhrasePool.length - 1) * 0.45));
+      const versePool = mvPhrasePool.slice(0, splitIdx + 1);
       const chorusPool =
-        splitIdx + 1 < bodyPool.length ? bodyPool.slice(splitIdx + 1) : bodyPool;
+        splitIdx + 1 < mvPhrasePool.length ? mvPhrasePool.slice(splitIdx + 1) : mvPhrasePool;
 
       const verseSamples = samplePhrasesChronologically(versePool, verseLyricSlots.length);
       verseLyricSlots.forEach((slot, idx) => {
@@ -1373,19 +1375,14 @@ export function buildMvPlan(
       chorusLyricSlots.forEach((slot, idx) => {
         slot.phrase = chorusSamples[idx] || null;
       });
-
-      const finaleSlot = plannedSlots[plannedSlots.length - 1];
-      if (finaleSlot) {
-        finaleSlot.phrase = finalePhrase;
-      }
     }
   } else {
     // -------------------------------------------------------------------------
-    // SHORT-VERSION LINGERING MV STRUCTURE (16s–60s, no ending credits screen)
+    // SHORT-VERSION LINGERING MV STRUCTURE + BLACK CREDITS (16s–60s)
     // - Fixed 8-beat Title Intro followed by 4-beat to 8-beat (~2–4s) calm cuts
     // - 40–50% characterless cuts ('bg-lyric' + 'bg-only') for visual breathing room
     // - Alternating pacing prevents consecutive character face hopping
-    // - 8-beat lyric cuts can switch text smoothly on beat 4 while character stays serene
+    // - No pre-credits climax buildup cut; flows calmly into black credits
     // -------------------------------------------------------------------------
     const introBeats = 8;
     plannedSlots.push({
@@ -1400,9 +1397,6 @@ export function buildMvPlan(
     const postIntroBeats = Math.max(4, snappedMainBeats - introBeats);
     const fourBeatSec = 4 * beatSec;
     const eightBeatSec = 8 * beatSec;
-    const finaleBeatHold: 4 | 8 =
-      postIntroBeats >= 16 && eightBeatSec <= 4.4 ? 8 : 4;
-    const bodyBeatsTotal = Math.max(4, postIntroBeats - finaleBeatHold);
 
     // Choose 4-beat vs 8-beat probability so every cut lands naturally around 2.0s–4.0s
     const eightBeatProb =
@@ -1413,7 +1407,7 @@ export function buildMvPlan(
           : 0.45; // Mid BPM (~91–132): balanced mix of 4-beat (~2s) & 8-beat (~4s)
 
     const cutBeatsList: (4 | 8)[] = [];
-    let beatsRemaining = bodyBeatsTotal;
+    let beatsRemaining = postIntroBeats;
     while (beatsRemaining > 0) {
       if (beatsRemaining >= 8 && (beatsRemaining === 8 ? rng() < 0.5 : rng() < eightBeatProb)) {
         cutBeatsList.push(8);
@@ -1430,10 +1424,6 @@ export function buildMvPlan(
         }
         beatsRemaining = 0;
       }
-    }
-
-    if (postIntroBeats > bodyBeatsTotal) {
-      cutBeatsList.push(finaleBeatHold);
     }
 
     // Schedule compositions with 45–50% characterless breather cuts ('bg-lyric' & 'bg-only')
@@ -1518,7 +1508,7 @@ export function buildMvPlan(
         beatCount,
         phase: 'short',
         composition: comp,
-        isFinaleCut: idx === cutBeatsList.length - 1,
+        isFinaleCut: false,
         phrase: hasLyric ? primaryPhraseByCut.get(idx) || null : null,
         secondaryPhrase: hasLyric ? secondaryPhraseByCut.get(idx) || null : null,
         chronoRatio: cutBeatsList.length > 1 ? idx / (cutBeatsList.length - 1) : 1,
@@ -1527,7 +1517,7 @@ export function buildMvPlan(
   }
 
   const totalMainBeats = plannedSlots.reduce((acc, s) => acc + s.beatCount, 0);
-  mainDurationSec = totalDurationSec;
+  mainDurationSec = totalMainBeats * beatSec;
 
   // ===========================================================================
   // 4. Materialize every MvBeatCut with phase-appropriate transitions, FX, and framing

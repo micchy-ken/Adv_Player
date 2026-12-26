@@ -350,15 +350,9 @@ export default function MvModeView({
   // ---------------------------------------------------------------------------
   const t = elapsedSec;
   const exactBeat = (t * plan.bpm) / 60;
-  const inMainPhase = isReady;
+  const inMainPhase = isReady && exactBeat < plan.totalMainBeats;
+  const inCreditsPhase = isReady && exactBeat >= plan.totalMainBeats;
   const activeCut = inMainPhase ? findActiveCutByBeat(plan.cuts, exactBeat) : null;
-
-  // Smooth fade-to-black at the very end of the MV (no ending credits screen)
-  const stageFadeOutStart = Math.max(0, plan.totalDurationSec - plan.fadeOutDurationSec);
-  const stageOpacity =
-    plan.fadeOutDurationSec > 0 && t > stageFadeOutStart
-      ? 1 - easeInOutCubic(clamp01((t - stageFadeOutStart) / plan.fadeOutDurationSec))
-      : 1;
 
   // Per-cut beat-derived local timing (zero drift relative to exactBeat)
   const beatWithinCut = activeCut ? Math.max(0, exactBeat - activeCut.startBeat) : 0;
@@ -411,6 +405,25 @@ export default function MvModeView({
     localT < 0.085
   ) {
     flashOpacity = (1 - localT / 0.085) * (activeCut.isFinaleCut ? 0.9 : 0.82);
+  }
+
+  // Calm transition into black Credits screen (no flash buildup; gentle fade-in & fade-out)
+  const creditsLocalT = Math.max(0, t - plan.mainDurationSec);
+  const creditsFadeOutStart = Math.max(
+    plan.mainDurationSec + 0.6,
+    plan.totalDurationSec - plan.fadeOutDurationSec
+  );
+  let creditsOpacity = 0;
+  if (inCreditsPhase && t < plan.totalDurationSec) {
+    const enterCreditsDur = 0.65;
+    if (creditsLocalT < enterCreditsDur) {
+      creditsOpacity = easeInOutCubic(creditsLocalT / enterCreditsDur);
+    } else if (t < creditsFadeOutStart) {
+      creditsOpacity = 1;
+    } else {
+      creditsOpacity =
+        1 - easeInOutCubic((t - creditsFadeOutStart) / Math.max(0.2, plan.fadeOutDurationSec));
+    }
   }
 
   // Background transition progress: silky 0.55s crossfade / 0.42s slide for Short MV, snappy 0.16s for Full MV
@@ -1085,12 +1098,11 @@ export default function MvModeView({
         </div>
       )}
 
-      {/* BPM-Synced Kinetic MV Stage (runs full duration, no ending credits screen) */}
+      {/* PHASE 1: BPM-Synced Kinetic MV Stage */}
       {inMainPhase && activeCut && (
         <div
           className="absolute inset-0 overflow-hidden will-change-transform"
           style={{
-            opacity: stageOpacity,
             transform: `translate3d(${cameraShakeX}px, ${cameraShakeY}px, 0) scale(${cameraScale})`,
             transformOrigin: 'center center',
           }}
@@ -1297,16 +1309,64 @@ export default function MvModeView({
         </div>
       )}
 
+      {/* PHASE 2: Calm Black Credits (last 5–8 seconds, no pre-credits flash buildup) */}
+      {inCreditsPhase && (
+        <div
+          id="mv-credits-overlay"
+          className="absolute inset-0 z-40 bg-black flex items-center justify-center px-8 text-center pointer-events-none"
+          style={{ fontFamily: SERIF_FONT_FAMILY }}
+        >
+          {creditsOpacity > 0.001 && (
+            <div
+              className="max-w-3xl w-full space-y-8"
+              style={{ opacity: creditsOpacity }}
+            >
+              {scenario.title && (
+                <p className="text-xs sm:text-sm tracking-[0.3em] text-white/50">
+                  {scenario.title}
+                </p>
+              )}
+
+              <div className="space-y-3">
+                <p className="text-xs sm:text-sm tracking-[0.28em] text-white/60">
+                  キャスト
+                </p>
+                <p
+                  className="text-base sm:text-xl md:text-2xl tracking-[0.16em] text-white/95 leading-relaxed"
+                  style={{ textWrap: 'balance' }}
+                >
+                  {plan.castNames.length > 0 ? plan.castNames.join('　・　') : '—'}
+                </p>
+              </div>
+
+              <div className="w-16 h-px bg-white/25 mx-auto" aria-hidden="true" />
+
+              <p className="text-sm sm:text-base md:text-lg tracking-[0.26em] text-white/85">
+                制作・著作　Towaz
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Test-preview controls only when explicitly non-minimal (hidden in recording modes) */}
       {!minimalUI && (
         <div className="absolute top-4 right-4 z-50 flex items-center gap-2 font-sans">
           <span className="px-3 py-1.5 rounded-full bg-black/70 border border-white/20 text-xs font-mono tabular-nums text-white/90">
             {plan.isFullVersion
               ? `MV FULL · ${plan.bpm} BPM · ${
-                  activeCut ? PHASE_LABEL[activeCut.phase] : ''
+                  inCreditsPhase
+                    ? 'クレジット'
+                    : activeCut
+                      ? PHASE_LABEL[activeCut.phase]
+                      : ''
                 } · Beat ${Math.min(plan.totalMainBeats, Math.floor(exactBeat) + 1)}/${plan.totalMainBeats} · ${elapsedSec.toFixed(1)}s / ${plan.totalDurationSec}s`
               : `MV · ${plan.bpm} BPM · ${
-                  activeCut && PHASE_LABEL[activeCut.phase] ? `${PHASE_LABEL[activeCut.phase]} · ` : ''
+                  inCreditsPhase
+                    ? 'クレジット · '
+                    : activeCut && PHASE_LABEL[activeCut.phase]
+                      ? `${PHASE_LABEL[activeCut.phase]} · `
+                      : ''
                 }Beat ${Math.min(plan.totalMainBeats, Math.floor(exactBeat) + 1)}/${plan.totalMainBeats} · ${elapsedSec.toFixed(1)}s / ${plan.totalDurationSec}s`}
           </span>
           <button
