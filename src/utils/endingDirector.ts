@@ -1229,6 +1229,38 @@ export function buildMvPlan(
   const plannedSlots: PlannedCutSlot[] = [];
   let mvPhrasePool: MvPhraseCandidate[] = [];
 
+  /**
+   * Append an accelerating BPM-locked rapid flash montage right before Credits:
+   * - Standard BPM (<170): first half 1-beat cuts -> second half 0.5-beat cuts (2x speed into credits)
+   * - Ultra-fast BPM (>=170): first half 2-beat cuts -> second half 1-beat cuts
+   */
+  const pushOutroFinaleSlots = (outroFlashBeats: number) => {
+    if (outroFlashBeats <= 0) return;
+    const slowUnit = bpm >= 170 ? 2 : 1;
+    const fastUnit = bpm >= 170 ? 1 : 0.5;
+    const firstHalfBeats = Math.floor(outroFlashBeats / 2);
+    const secondHalfBeats = outroFlashBeats - firstHalfBeats;
+
+    const pushHalf = (beats: number, unit: number) => {
+      let rem = beats;
+      while (rem > 1e-6) {
+        const step = rem >= unit - 1e-6 ? unit : rem;
+        plannedSlots.push({
+          beatCount: step,
+          phase: 'outro-finale',
+          composition: hasChars ? 'char-only' : 'bg-only',
+          isFinaleCut: true,
+          phrase: null,
+          chronoRatio: 1,
+        });
+        rem = Number((rem - step).toFixed(4));
+      }
+    };
+
+    pushHalf(firstHalfBeats, slowUnit);
+    pushHalf(secondHalfBeats, fastUnit);
+  };
+
   if (isFullVersion) {
     // -------------------------------------------------------------------------
     // FULL-VERSION 4-PHASE STRUCTURE + BLACK CREDITS (duration >= 61s)
@@ -1300,9 +1332,12 @@ export function buildMvPlan(
     pushPhaseBeats(verseEndBeat - introEndBeat, 'verse', 4);
     // Phase 3: Chorus — strictly 2-beat cuts
     pushPhaseBeats(chorusEndBeat - verseEndBeat, 'chorus', 2);
-    // Phase 4: Interlude — slow 8-beat / 4-beat cool-down cuts straight into black credits
-    const interludeBeats = Math.max(4, bodyBeats - chorusEndBeat);
+    // Phase 4: Interlude — slow 8-beat / 4-beat cool-down cuts + accelerating outro-finale flash before credits
+    const totalTailBeats = Math.max(4, bodyBeats - chorusEndBeat);
+    const outroFlashBeats = totalTailBeats >= 8 ? (totalTailBeats >= 12 ? 8 : 4) : 0;
+    const interludeBeats = Math.max(4, totalTailBeats - outroFlashBeats);
     pushPhaseBeats(interludeBeats, 'interlude', interludeBeats >= 16 ? 8 : 4);
+    pushOutroFinaleSlots(outroFlashBeats);
 
     // Assign Verse & Chorus composition ratios
     let versePrev: MvCutComposition | null = null;
@@ -1394,7 +1429,9 @@ export function buildMvPlan(
       chronoRatio: 0,
     });
 
-    const postIntroBeats = Math.max(4, snappedMainBeats - introBeats);
+    const totalPostIntroBeats = Math.max(4, snappedMainBeats - introBeats);
+    const shortOutroFlashBeats = totalPostIntroBeats >= 8 ? 4 : 0;
+    const postIntroBeats = Math.max(4, totalPostIntroBeats - shortOutroFlashBeats);
     const fourBeatSec = 4 * beatSec;
     const eightBeatSec = 8 * beatSec;
 
@@ -1514,9 +1551,11 @@ export function buildMvPlan(
         chronoRatio: cutBeatsList.length > 1 ? idx / (cutBeatsList.length - 1) : 1,
       });
     });
+
+    pushOutroFinaleSlots(shortOutroFlashBeats);
   }
 
-  const totalMainBeats = plannedSlots.reduce((acc, s) => acc + s.beatCount, 0);
+  const totalMainBeats = Math.round(plannedSlots.reduce((acc, s) => acc + s.beatCount, 0));
   mainDurationSec = totalMainBeats * beatSec;
 
   // ===========================================================================
@@ -1660,7 +1699,7 @@ export function buildMvPlan(
         (isInterlude && hasChars));
 
     const startBeat = cursorBeat;
-    const endBeat = cursorBeat + beatCount;
+    const endBeat = Number((cursorBeat + beatCount).toFixed(4));
     const startSec = startBeat * beatSec;
     const endSec = endBeat * beatSec;
     cursorBeat = endBeat;
@@ -1678,12 +1717,15 @@ export function buildMvPlan(
     const dlgColor = effectivePhrase?.color || fallbackChronoDlg?.color || '#facc15';
     const dlgSceneUrl = effectivePhrase?.sceneUrl || fallbackChronoDlg?.sceneUrl || null;
 
-    // Background selection: chronological scene, alternating if repeated
-    let bgUrl =
-      dlgSceneUrl || (usedBgUrls.length > 0 ? usedBgUrls[idx % usedBgUrls.length] : '');
+    // Background selection: chronological scene, cycling rapidly on outro-finale & alternating if repeated
+    let bgUrl = isFinaleCut
+      ? usedBgUrls.length > 0
+        ? usedBgUrls[idx % usedBgUrls.length]
+        : ''
+      : dlgSceneUrl || (usedBgUrls.length > 0 ? usedBgUrls[idx % usedBgUrls.length] : '');
     if (isIntro && usedBgUrls.length > 0) {
       bgUrl = usedBgUrls[idx % usedBgUrls.length];
-    } else if (usedBgUrls.length > 1 && bgUrl === prevBgUrl && !isFinaleCut) {
+    } else if (usedBgUrls.length > 1 && bgUrl === prevBgUrl) {
       const currentBgIdx = usedBgUrls.indexOf(bgUrl);
       bgUrl = usedBgUrls[(currentBgIdx + 1 + (idx % (usedBgUrls.length - 1))) % usedBgUrls.length];
     }
@@ -1735,7 +1777,19 @@ export function buildMvPlan(
             charPreset = candidates[Math.floor(rng() * candidates.length)] || 'center';
           }
         } else if (isFinaleCut) {
-          charPreset = 'closeup-center';
+          if (idx === plannedSlots.length - 1) {
+            charPreset = 'closeup-center';
+          } else {
+            const finalePresets: MvCharPreset[] = [
+              'closeup-left',
+              'closeup-right',
+              'closeup-center',
+              'left',
+              'right',
+            ];
+            const candidates = finalePresets.filter((p) => p !== prevCharPreset);
+            charPreset = candidates[idx % candidates.length] || 'closeup-center';
+          }
         } else if (isInterlude) {
           const interludePresets: MvCharPreset[] = ['wide', 'center', 'left', 'right'];
           const candidates = interludePresets.filter((p) => p !== prevCharPreset);
@@ -1798,8 +1852,11 @@ export function buildMvPlan(
           enterFrom = rng() < 0.55 ? 'bottom' : 'zoom';
         }
       } else {
-        // Fallback when same character would unavoidably continue: show characterless lyric (bg-lyric)
-        if (composition === 'char-lyric') {
+        // Fallback when same character would unavoidably continue
+        if (isFinaleCut) {
+          // Keep rapid outro-finale visually clean (background flash without stray 0.25s lyrics)
+          effectiveComposition = 'bg-only';
+        } else if (composition === 'char-lyric') {
           effectiveComposition = effectivePhrase ? 'bg-lyric' : 'bg-only';
         } else if (composition === 'char-only') {
           const fallbackPhrase = pickFallbackCharacterlessPhrase(chronoRatio);

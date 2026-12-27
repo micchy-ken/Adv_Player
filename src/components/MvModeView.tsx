@@ -354,11 +354,11 @@ export default function MvModeView({
   const inCreditsPhase = isReady && exactBeat >= plan.totalMainBeats;
   const activeCut = inMainPhase ? findActiveCutByBeat(plan.cuts, exactBeat) : null;
 
-  // Per-cut beat-derived local timing (zero drift relative to exactBeat)
+  // Per-cut beat-derived local timing (zero drift relative to exactBeat; supports 0.5-beat finale cuts)
   const beatWithinCut = activeCut ? Math.max(0, exactBeat - activeCut.startBeat) : 0;
   const localT = beatWithinCut * plan.beatSec;
   const cutDur = activeCut ? Math.max(0.05, activeCut.beatCount * plan.beatSec) : 1;
-  const cutProgress = activeCut ? clamp01(beatWithinCut / Math.max(1, activeCut.beatCount)) : 0;
+  const cutProgress = activeCut ? clamp01(beatWithinCut / Math.max(0.25, activeCut.beatCount)) : 0;
 
   // Per-beat absolute phase (0..1 inside current beat)
   const beatPhase = exactBeat - Math.floor(exactBeat);
@@ -397,25 +397,32 @@ export default function MvModeView({
     }
   }
 
-  // Crisp 0.08s white flash on cut start (only for Full-Version kinetic cuts)
+  // Crisp white flash on cut start (scaled proportionally for 0.5-beat outro-finale cuts)
   let flashOpacity = 0;
+  const cutFlashDur = Math.min(0.085, cutDur * 0.36);
   if (
     activeCut &&
     (activeCut.impactFx === 'flash' || activeCut.impactFx === 'flash-shake') &&
-    localT < 0.085
+    localT < cutFlashDur
   ) {
-    flashOpacity = (1 - localT / 0.085) * (activeCut.isFinaleCut ? 0.9 : 0.82);
+    flashOpacity = (1 - localT / cutFlashDur) * (activeCut.isFinaleCut ? 0.9 : 0.82);
   }
 
-  // Calm transition into black Credits screen (no flash buildup; gentle fade-in & fade-out)
+  // White-flash landing into black Credits screen (Serif font preserved)
   const creditsLocalT = Math.max(0, t - plan.mainDurationSec);
   const creditsFadeOutStart = Math.max(
     plan.mainDurationSec + 0.6,
     plan.totalDurationSec - plan.fadeOutDurationSec
   );
   let creditsOpacity = 0;
+  let creditsFlashAlpha = 0;
+
   if (inCreditsPhase && t < plan.totalDurationSec) {
-    const enterCreditsDur = 0.65;
+    const flashDur = 0.24;
+    if (creditsLocalT < flashDur) {
+      creditsFlashAlpha = Math.pow(1 - creditsLocalT / flashDur, 1.45) * 0.96;
+    }
+    const enterCreditsDur = 0.2;
     if (creditsLocalT < enterCreditsDur) {
       creditsOpacity = easeInOutCubic(creditsLocalT / enterCreditsDur);
     } else if (t < creditsFadeOutStart) {
@@ -572,7 +579,13 @@ export default function MvModeView({
     const isRight = char.preset === 'right' || char.preset === 'closeup-right' || isSilhouette;
 
     // 16–60s Short MV: 0.5s smooth fade-in + slow gentle horizontal slide/zoom + 0.38s lingering fade-out
-    const fadeInDur = isShortCalmCut ? Math.min(0.52, cutDur * 0.25) : isCutCalm ? 0.42 : 0.12;
+    const fadeInDur = isShortCalmCut
+      ? Math.min(0.52, cutDur * 0.25)
+      : isCutCalm
+        ? 0.42
+        : cut.isFinaleCut
+          ? Math.min(0.08, cutDur * 0.35)
+          : 0.12;
     const fadeOutDur = isShortCalmCut ? Math.min(0.4, cutDur * 0.2) : 0;
     const enterP = isShortCalmCut
       ? easeInOutCubic(clamp01(localT / Math.max(0.12, fadeInDur)))
@@ -1274,14 +1287,12 @@ export default function MvModeView({
               return (
                 <div
                   key={track.id}
-                  className={`absolute whitespace-nowrap text-white/90 will-change-transform ${
-                    isInterludePhase ? 'font-normal' : 'font-bold'
-                  }`}
+                  className="absolute whitespace-nowrap text-white/90 will-change-transform font-bold"
                   style={{
                     top: isVertical ? 0 : `${track.lanePercent}%`,
                     left: isVertical ? `${track.lanePercent}%` : 0,
                     writingMode: isVertical ? 'vertical-rl' : 'horizontal-tb',
-                    fontFamily: isInterludePhase ? SERIF_FONT_FAMILY : MV_SANS_FONT_FAMILY,
+                    fontFamily: MV_SANS_FONT_FAMILY,
                     fontSize: AMBIENT_SIZE_BY_TIER[track.sizeTier],
                     letterSpacing: isVertical ? '0.18em' : '0.12em',
                     opacity: itemOpacity,
@@ -1314,7 +1325,7 @@ export default function MvModeView({
         </div>
       )}
 
-      {/* PHASE 2: Calm Black Credits (last 5–8 seconds, no pre-credits flash buildup) */}
+      {/* PHASE 2: Black Credits (Serif font preserved; white-flash landing from outro-finale) */}
       {inCreditsPhase && (
         <div
           id="mv-credits-overlay"
@@ -1350,6 +1361,14 @@ export default function MvModeView({
                 制作・著作　Towaz
               </p>
             </div>
+          )}
+
+          {creditsFlashAlpha > 0.005 && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 z-50 bg-white pointer-events-none"
+              style={{ opacity: creditsFlashAlpha }}
+            />
           )}
         </div>
       )}
