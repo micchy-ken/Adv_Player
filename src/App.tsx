@@ -1375,12 +1375,35 @@ export default function App() {
     [isEmbedLinkGenerator]
   );
 
+  const setNoteUsernameRef = React.useRef(setNoteUsername);
+  setNoteUsernameRef.current = setNoteUsername;
+  const handleToggleCinemaModeRef = React.useRef(handleToggleCinemaMode);
+  handleToggleCinemaModeRef.current = handleToggleCinemaMode;
+  const hasNotifiedEmbedReadyRef = React.useRef(false);
+
   // Parent <-> iframe bridge for ?embed=link-generator
   useEffect(() => {
     if (!isEmbedLinkGenerator || typeof window === 'undefined') return;
 
-    const notifyReady = () => {
-      if (window.parent === window) return;
+    const handleParentMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.action === 'visunov:set-link-input') {
+        if (typeof data.articleUrl === 'string') {
+          setIntegrationBlogUrl(data.articleUrl);
+        }
+        if (typeof data.noteUsername === 'string' && data.noteUsername.trim()) {
+          setNoteUsernameRef.current(data.noteUsername.trim());
+        }
+        if (typeof data.cinemaMode === 'boolean') {
+          handleToggleCinemaModeRef.current(data.cinemaMode);
+        }
+      }
+    };
+
+    window.addEventListener('message', handleParentMessage);
+    if (!hasNotifiedEmbedReadyRef.current && window.parent !== window) {
+      hasNotifiedEmbedReadyRef.current = true;
       try {
         window.parent.postMessage(
           {
@@ -1393,30 +1416,11 @@ export default function App() {
       } catch {
         // Ignore
       }
-    };
-
-    const handleParentMessage = (event: MessageEvent) => {
-      const data = event.data;
-      if (!data || typeof data !== 'object') return;
-      if (data.action === 'visunov:set-link-input') {
-        if (typeof data.articleUrl === 'string') {
-          setIntegrationBlogUrl(data.articleUrl);
-        }
-        if (typeof data.noteUsername === 'string' && data.noteUsername.trim()) {
-          setNoteUsername(data.noteUsername.trim());
-        }
-        if (typeof data.cinemaMode === 'boolean') {
-          handleToggleCinemaMode(data.cinemaMode);
-        }
-      }
-    };
-
-    window.addEventListener('message', handleParentMessage);
-    notifyReady();
+    }
     return () => {
       window.removeEventListener('message', handleParentMessage);
     };
-  }, [isEmbedLinkGenerator, isEmbedCompact, currentAppURL, setNoteUsername, handleToggleCinemaMode]);
+  }, [isEmbedLinkGenerator, isEmbedCompact, currentAppURL]);
 
   // Notify parent when embedded test playback overlay opens/closes
   useEffect(() => {
