@@ -525,9 +525,13 @@ export default function MvModeView({
           />
           {cut.introTitle.subtitle && (
             <p
-              className="text-xs sm:text-sm md:text-base tracking-[0.34em] pl-[0.34em] text-white/85 mb-4"
+              className="text-white/90 leading-snug mb-4"
               style={{
-                textShadow: '0 2px 16px rgba(0,0,0,0.92), 0 1px 3px rgba(0,0,0,0.85)',
+                fontSize: 'clamp(20px, 2.7vw, 36px)',
+                letterSpacing: '0.24em',
+                paddingLeft: '0.24em',
+                textWrap: 'balance',
+                textShadow: '0 2px 18px rgba(0,0,0,0.92), 0 1px 3px rgba(0,0,0,0.85)',
               }}
             >
               {cut.introTitle.subtitle}

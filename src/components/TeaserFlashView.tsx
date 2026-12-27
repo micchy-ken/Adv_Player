@@ -755,9 +755,13 @@ export default function TeaserFlashView({
             >
               {plan.subtitle && (
                 <p
-                  className="text-xs sm:text-sm md:text-base font-bold tracking-[0.38em] pl-[0.38em] text-amber-200/95 mb-3"
+                  className="font-bold text-amber-200/95 leading-snug mb-3"
                   style={{
-                    textShadow: '0 2px 14px rgba(0,0,0,0.95), 0 1px 3px rgba(0,0,0,0.9)',
+                    fontSize: 'clamp(20px, 3.2vw, 40px)',
+                    letterSpacing: '0.24em',
+                    paddingLeft: '0.24em',
+                    textWrap: 'balance',
+                    textShadow: '0 3px 16px rgba(0,0,0,0.95), 0 1px 3px rgba(0,0,0,0.9)',
                   }}
                 >
                   {plan.subtitle}
