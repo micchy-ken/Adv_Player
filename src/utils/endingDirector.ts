@@ -1553,9 +1553,11 @@ export function buildMvPlan(
 
   const shortCalmPresets: MvCharPreset[] = ['left', 'right', 'center', 'wide'];
 
-  const workTitle = scenario.title?.trim() || config.name || '';
+  const assetName =
+    config.name?.trim() || config.id?.trim() || scenario.id?.trim() || '';
+  const workTitle = scenario.title?.trim() || assetName;
   const workSubtitle =
-    config.name && scenario.title && config.name !== scenario.title ? config.name : undefined;
+    assetName && workTitle && assetName !== workTitle ? assetName : undefined;
 
   const cuts: MvBeatCut[] = [];
   let cursorBeat = 0;
@@ -2583,9 +2585,11 @@ export function buildTeaserFlashPlan(
     });
   });
 
-  const workTitle = scenario.title?.trim() || config.name || 'VisuNov';
+  const assetName =
+    config.name?.trim() || config.id?.trim() || scenario.id?.trim() || '';
+  const workTitle = scenario.title?.trim() || assetName || 'VisuNov';
   const workSubtitle =
-    config.name && scenario.title && config.name !== scenario.title ? config.name : undefined;
+    assetName && workTitle && assetName !== workTitle ? assetName : undefined;
 
   const preloadBgSet = new Set<string>();
   const preloadCharSet = new Set<string>();
