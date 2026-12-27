@@ -3,36 +3,48 @@
  * SPDX-License-Identifier: Apache-2.5
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Copy, Check, Play, Link2, Sparkles, X, FileText, ArrowRight, Film } from 'lucide-react';
-import { buildPlaybackLinks, DEFAULT_NOTE_USERNAME } from '../utils/urlCodec';
+import {
+  buildPlaybackLinks,
+  DEFAULT_NOTE_USERNAME,
+  GeneratedPlaybackLinks,
+} from '../utils/urlCodec';
 
 interface ShareLinkGeneratorProps {
   articleUrl: string;
   onArticleUrlChange: (url: string) => void;
   appBaseUrl: string;
   cinemaQuerySuffix: string;
-  onTestFetch: (url: string) => void;
+  cinemaMode?: boolean;
+  onCinemaModeChange?: (enabled: boolean) => void;
+  onTestFetch?: (url: string) => void;
   onTestEndingFetch?: (url: string) => void;
   endingTestLabel?: string;
-  variant?: 'top' | 'integration';
+  variant?: 'top' | 'integration' | 'compact';
   noteUsername?: string;
   onNoteUsernameChange?: (username: string) => void;
+  onLinksChange?: (links: GeneratedPlaybackLinks | null) => void;
+  onCopyText?: (text: string, key: CopyKey) => void;
 }
 
-type CopyKey = 'rich' | 'standard' | 'note' | 'publicUrl';
+export type CopyKey = 'rich' | 'standard' | 'note' | 'publicUrl';
 
 export default function ShareLinkGenerator({
   articleUrl,
   onArticleUrlChange,
   appBaseUrl,
   cinemaQuerySuffix,
+  cinemaMode,
+  onCinemaModeChange,
   onTestFetch,
   onTestEndingFetch,
   endingTestLabel = 'EDテスト',
   variant = 'top',
   noteUsername = DEFAULT_NOTE_USERNAME,
   onNoteUsernameChange,
+  onLinksChange,
+  onCopyText,
 }: ShareLinkGeneratorProps) {
   const [copiedKey, setCopiedKey] = useState<CopyKey | null>(null);
 
@@ -41,8 +53,13 @@ export default function ShareLinkGenerator({
     [articleUrl, appBaseUrl, cinemaQuerySuffix, noteUsername]
   );
 
+  useEffect(() => {
+    onLinksChange?.(links);
+  }, [links, onLinksChange]);
+
   const handleCopyLink = async (text: string, key: CopyKey) => {
     if (!text) return;
+    onCopyText?.(text, key);
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -62,18 +79,21 @@ export default function ShareLinkGenerator({
     }, 2000);
   };
 
+  const isCompact = variant === 'compact';
   const isValidInput = Boolean(links && /^https?:\/\//i.test(links.normalizedArticleUrl));
   const previewRichUrl = links?.richCardUrl || `${appBaseUrl}?u=...${cinemaQuerySuffix}`;
 
   const containerClass =
     variant === 'top'
       ? 'bg-white border border-zinc-200 rounded-2xl p-5 md:p-6 shadow-sm space-y-4'
-      : 'bg-white border border-zinc-200 rounded-xl p-4 space-y-3.5';
+      : variant === 'compact'
+        ? 'bg-transparent p-1 space-y-3'
+        : 'bg-white border border-zinc-200 rounded-xl p-4 space-y-3.5';
 
   return (
     <div className={containerClass} id={variant === 'top' ? 'top-link-generator' : 'integration-link-generator'}>
       {variant === 'top' && (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 shrink-0">
               <Link2 className="w-4 h-4" />
@@ -87,27 +107,55 @@ export default function ShareLinkGenerator({
               </p>
             </div>
           </div>
-          {cinemaQuerySuffix && (
+          {onCinemaModeChange ? (
+            <label className="inline-flex items-center gap-2 bg-zinc-50 hover:bg-emerald-50/70 border border-zinc-200 px-2.5 py-1.5 rounded-lg cursor-pointer shrink-0 select-none transition-colors">
+              <input
+                type="checkbox"
+                checked={Boolean(cinemaMode)}
+                onChange={(e) => onCinemaModeChange(e.target.checked)}
+                className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
+              />
+              <span className="text-[11px] font-bold text-zinc-800">シネマモード</span>
+              <span className="text-[10px] font-mono text-emerald-700">+mode=cinema</span>
+            </label>
+          ) : cinemaQuerySuffix ? (
             <span className="text-[10px] font-mono font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md shrink-0">
               +mode=cinema
             </span>
-          )}
+          ) : null}
         </div>
       )}
 
       {/* Article URL Input Row */}
       <div>
-        <label className="block text-[10px] font-black uppercase text-zinc-400 mb-1.5">
-          {variant === 'top' ? 'ブログ・note記事 URL（下書きURLも自動変換）' : '連携させたい実際のブログ・note記事 URL（下書きURLも自動変換）'}
-        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+          <label className="block text-[10px] font-black uppercase text-zinc-500">
+            {isCompact
+              ? 'note 下書きURL / 記事URL（入力すると公開URLへ変換し予約文字へ代入）'
+              : variant === 'top'
+                ? 'ブログ・note記事 URL（下書きURLも自動変換）'
+                : '連携させたい実際のブログ・note記事 URL（下書きURLも自動変換）'}
+          </label>
+          {isCompact && onCinemaModeChange && (
+            <label className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-zinc-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={Boolean(cinemaMode)}
+                onChange={(e) => onCinemaModeChange(e.target.checked)}
+                className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
+              />
+              <span>シネマモード (+mode=cinema)</span>
+            </label>
+          )}
+        </div>
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
             <input
               type="url"
               value={articleUrl}
               onChange={(e) => onArticleUrlChange(e.target.value)}
-              className="w-full text-xs pl-3 pr-8 py-2.5 border border-zinc-200 rounded-lg focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 bg-zinc-50 focus:bg-white transition-all"
-              placeholder="https://note.com/towaz_pfs/n/記事ID や下書きURL（editor.note.com/...）を貼り付け"
+              className="w-full text-xs pl-3 pr-8 py-2.5 border border-zinc-200 rounded-lg focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 bg-white transition-all"
+              placeholder="https://editor.note.com/notes/記事ID/edit/ または記事URLを貼り付け"
               id={variant === 'top' ? 'input-top-article-url' : 'input-integration-article-url'}
             />
             {articleUrl && (
@@ -122,18 +170,20 @@ export default function ShareLinkGenerator({
               </button>
             )}
           </div>
-          <button
-            type="button"
-            disabled={!isValidInput}
-            onClick={() => {
-              if (links) onTestFetch(links.normalizedArticleUrl);
-            }}
-            className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
-          >
-            <Play className="w-3.5 h-3.5" />
-            <span>テスト読込</span>
-          </button>
-          {onTestEndingFetch && (
+          {onTestFetch && !isCompact && (
+            <button
+              type="button"
+              disabled={!isValidInput}
+              onClick={() => {
+                if (links) onTestFetch(links.normalizedArticleUrl);
+              }}
+              className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>テスト読込</span>
+            </button>
+          )}
+          {onTestEndingFetch && !isCompact && (
             <button
               type="button"
               disabled={!isValidInput}

@@ -12,11 +12,12 @@ import AdventureGameView from './components/AdventureGameView';
 import EndingModeView from './components/EndingModeView';
 import MvModeView from './components/MvModeView';
 import TeaserFlashView from './components/TeaserFlashView';
-import ShareLinkGenerator from './components/ShareLinkGenerator';
+import ShareLinkGenerator, { CopyKey } from './components/ShareLinkGenerator';
 import { parseBlogContent, extractEntryLinks } from './utils/parser';
 import {
   DEFAULT_NOTE_USERNAME,
   extractNoteId,
+  GeneratedPlaybackLinks,
   getShareAppBaseUrl,
   normalizeArticleUrl,
   parseNormalizedSearchParams,
@@ -427,6 +428,22 @@ export default function App() {
     };
   });
 
+  // Embeddable link generator mode (?embed=link-generator[&compact=1]) for ADV_Edit iframe integration
+  const [embedLinkGeneratorMode] = useState<{ active: boolean; compact: boolean }>(() => {
+    if (typeof window === 'undefined') return { active: false, compact: false };
+    const sp = parseNormalizedSearchParams(window.location.search);
+    const embed = (sp.get('embed') || '').trim().toLowerCase();
+    const active = embed === 'link-generator';
+    const compact =
+      sp.get('compact') === '1' ||
+      sp.get('compact') === 'true' ||
+      sp.get('variant') === 'compact';
+    return { active, compact };
+  });
+  const isEmbedLinkGenerator = embedLinkGeneratorMode.active;
+  const isEmbedCompact = embedLinkGeneratorMode.compact;
+  const embedContainerRef = React.useRef<HTMLDivElement | null>(null);
+
   // Referrer / external parameter access detection:
   // When accessed via an external blog referrer or query params (?url=, ?auto=1, etc.),
   // we conceal the main editor/builder UI and run in direct player mode.
@@ -434,6 +451,9 @@ export default function App() {
   const [isReferrerMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const searchParams = parseNormalizedSearchParams(window.location.search);
+    if ((searchParams.get('embed') || '').trim().toLowerCase() === 'link-generator') {
+      return false;
+    }
     const hasPlayerParams = searchParams.has('n') ||
                             searchParams.has('u') ||
                             searchParams.has('url') || 
@@ -1295,6 +1315,157 @@ export default function App() {
 
   const cinemaQuerySuffix = integrationCinemaMode ? '&mode=cinema' : '';
 
+  const handleToggleCinemaMode = React.useCallback((checked: boolean) => {
+    setIntegrationCinemaMode(checked);
+    setPlayerOptions((prev) => ({
+      ...prev,
+      cinemaMode: checked,
+      minimalUI: checked,
+      skipIntro: checked,
+      initialAutoplay: checked,
+    }));
+  }, []);
+
+  const handleEmbedLinksChange = React.useCallback(
+    (links: GeneratedPlaybackLinks | null) => {
+      if (!isEmbedLinkGenerator || typeof window === 'undefined' || window.parent === window) {
+        return;
+      }
+      try {
+        window.parent.postMessage(
+          {
+            type: 'visunov:link-generator-change',
+            appBaseUrl: currentAppURL,
+            articleUrl: integrationBlogUrl,
+            normalizedArticleUrl: links?.normalizedArticleUrl || '',
+            richCardUrl: links?.richCardUrl || '',
+            standardUrl: links?.standardUrl || '',
+            noteShortUrl: links?.noteShortUrl || '',
+            noteId: links?.noteId || null,
+            wasConvertedFromNoteDraft: Boolean(links?.wasConvertedFromNoteDraft),
+            cinemaMode: integrationCinemaMode,
+          },
+          '*'
+        );
+      } catch {
+        // Ignore cross-origin postMessage errors
+      }
+    },
+    [isEmbedLinkGenerator, currentAppURL, integrationBlogUrl, integrationCinemaMode]
+  );
+
+  const handleEmbedCopyText = React.useCallback(
+    (text: string, key: CopyKey) => {
+      if (!isEmbedLinkGenerator || typeof window === 'undefined' || window.parent === window) {
+        return;
+      }
+      try {
+        window.parent.postMessage(
+          {
+            type: 'visunov:link-generator-copy',
+            text,
+            key,
+          },
+          '*'
+        );
+      } catch {
+        // Ignore cross-origin postMessage errors
+      }
+    },
+    [isEmbedLinkGenerator]
+  );
+
+  // Parent <-> iframe bridge for ?embed=link-generator
+  useEffect(() => {
+    if (!isEmbedLinkGenerator || typeof window === 'undefined') return;
+
+    const notifyReady = () => {
+      if (window.parent === window) return;
+      try {
+        window.parent.postMessage(
+          {
+            type: 'visunov:link-generator-ready',
+            appBaseUrl: currentAppURL,
+            compact: isEmbedCompact,
+          },
+          '*'
+        );
+      } catch {
+        // Ignore
+      }
+    };
+
+    const handleParentMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.action === 'visunov:set-link-input') {
+        if (typeof data.articleUrl === 'string') {
+          setIntegrationBlogUrl(data.articleUrl);
+        }
+        if (typeof data.noteUsername === 'string' && data.noteUsername.trim()) {
+          setNoteUsername(data.noteUsername.trim());
+        }
+        if (typeof data.cinemaMode === 'boolean') {
+          handleToggleCinemaMode(data.cinemaMode);
+        }
+      }
+    };
+
+    window.addEventListener('message', handleParentMessage);
+    notifyReady();
+    return () => {
+      window.removeEventListener('message', handleParentMessage);
+    };
+  }, [isEmbedLinkGenerator, isEmbedCompact, currentAppURL, setNoteUsername, handleToggleCinemaMode]);
+
+  // Notify parent when embedded test playback overlay opens/closes
+  useEffect(() => {
+    if (!isEmbedLinkGenerator || typeof window === 'undefined' || window.parent === window) return;
+    try {
+      window.parent.postMessage(
+        {
+          type: 'visunov:link-generator-playing',
+          isPlaying: Boolean(activePlayScenario || isLoadingUrl || urlFetchError),
+        },
+        '*'
+      );
+    } catch {
+      // Ignore
+    }
+  }, [isEmbedLinkGenerator, activePlayScenario, isLoadingUrl, urlFetchError]);
+
+  // Auto-report embedded link generator content height so parent iframe resizes cleanly
+  useEffect(() => {
+    if (!isEmbedLinkGenerator || typeof window === 'undefined' || window.parent === window) return;
+    const el = embedContainerRef.current;
+    if (!el) return;
+
+    const reportHeight = () => {
+      const rect = el.getBoundingClientRect();
+      const nextHeight = Math.ceil(Math.max(el.scrollHeight, rect.height));
+      if (nextHeight > 0) {
+        try {
+          window.parent.postMessage(
+            {
+              type: 'visunov:link-generator-resize',
+              height: nextHeight,
+            },
+            '*'
+          );
+        } catch {
+          // Ignore
+        }
+      }
+    };
+
+    reportHeight();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(reportHeight);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, [isEmbedLinkGenerator, integrationBlogUrl, integrationCinemaMode]);
+
   const handleCopy = (textToCopy: string) => {
     navigator.clipboard.writeText(textToCopy);
     setCopiedText(true);
@@ -1550,9 +1721,41 @@ export default function App() {
   // --- DIRECT ACCESS MODE RETURN BLOCK ---
 
   return (
-    <div className="min-h-screen bg-zinc-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white" id="app-root">
-      {/* Top Main Navigation Header */}
-      <header className="bg-white border-b border-zinc-200 sticky top-0 z-30 px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-xs">
+    <div
+      className={
+        isEmbedLinkGenerator
+          ? isEmbedCompact
+            ? 'bg-transparent font-sans selection:bg-emerald-500 selection:text-white'
+            : 'min-h-screen bg-zinc-50 font-sans selection:bg-emerald-500 selection:text-white'
+          : 'min-h-screen bg-zinc-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white'
+      }
+      id={isEmbedLinkGenerator ? 'app-root-embed-link-generator' : 'app-root'}
+    >
+      {isEmbedLinkGenerator ? (
+        <div
+          ref={embedContainerRef}
+          className={isEmbedCompact ? 'w-full p-0.5' : 'max-w-4xl w-full mx-auto p-3 sm:p-5'}
+        >
+          <ShareLinkGenerator
+            articleUrl={integrationBlogUrl}
+            onArticleUrlChange={setIntegrationBlogUrl}
+            appBaseUrl={currentAppURL}
+            cinemaQuerySuffix={cinemaQuerySuffix}
+            cinemaMode={integrationCinemaMode}
+            onCinemaModeChange={handleToggleCinemaMode}
+            onTestFetch={isEmbedCompact ? undefined : handleNormalTestFetchUrl}
+            onTestEndingFetch={isEmbedCompact ? undefined : handleTestEndingFetchUrl}
+            variant={isEmbedCompact ? 'compact' : 'top'}
+            noteUsername={noteUsername}
+            onNoteUsernameChange={setNoteUsername}
+            onLinksChange={handleEmbedLinksChange}
+            onCopyText={handleEmbedCopyText}
+          />
+        </div>
+      ) : (
+        <>
+          {/* Top Main Navigation Header */}
+          <header className="bg-white border-b border-zinc-200 sticky top-0 z-30 px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-xs">
         <div className="flex items-center gap-3">
           <div className="bg-emerald-600 p-2 rounded-xl text-white shadow-md shadow-emerald-600/10 shrink-0">
             <Compass className="w-5 h-5" />
@@ -1822,6 +2025,8 @@ export default function App() {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Full-Screen Conversation Game Overlay component (optional Avant -> Story -> optional ED) */}
       <AnimatePresence>
@@ -2001,9 +2206,11 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      <footer className="bg-white border-t border-zinc-200 py-6 text-center text-xs text-zinc-400 mt-auto">
-        <p>© 2026 VisuNov（ビジュノベ）. All rights reserved.</p>
-      </footer>
+      {!isEmbedLinkGenerator && (
+        <footer className="bg-white border-t border-zinc-200 py-6 text-center text-xs text-zinc-400 mt-auto">
+          <p>© 2026 VisuNov（ビジュノベ）. All rights reserved.</p>
+        </footer>
+      )}
     </div>
   );
 }
